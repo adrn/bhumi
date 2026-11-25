@@ -471,6 +471,332 @@ function renderAbundances() {
 }
 
 // ---------------------------------------------------------------------------
+// Epoch spectra viewer: 2D image or "Joy Division" ridges, loaded on demand.
+// Payload format: Release.get_epoch_spectra (releases/base.py).
+// ---------------------------------------------------------------------------
+
+const C_KMS = 299792.458;
+
+/** Linear interpolation of (xs, ys) at increasing points xq (null outside/gaps). */
+function interpLinear(xq, xs, ys) {
+  const out = new Array(xq.length);
+  let j = 0;
+  for (let i = 0; i < xq.length; i++) {
+    const x = xq[i];
+    if (x < xs[0] || x > xs[xs.length - 1]) {
+      out[i] = null;
+      continue;
+    }
+    while (j < xs.length - 2 && xs[j + 1] < x) j++;
+    const y0 = ys[j];
+    const y1 = ys[j + 1];
+    if (y0 === null || y1 === null) {
+      out[i] = null;
+      continue;
+    }
+    out[i] = y0 + ((x - xs[j]) / (xs[j + 1] - xs[j])) * (y1 - y0);
+  }
+  return out;
+}
+
+/** q-th percentile (0-100) of the finite values, for robust scaling. */
+function percentile(values, q) {
+  const v = values.filter((x) => x !== null && Number.isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return 0;
+  return v[Math.min(v.length - 1, Math.max(0, Math.round((q / 100) * (v.length - 1))))];
+}
+
+/** Rows for the current state: rest-frame shift and/or residual vs mean. */
+function epochRows(payload, state) {
+  const wl = payload.wavelength;
+  const rows = [];
+  const epochs = [];
+  let omitted = 0;
+  payload.flux.forEach((flux, i) => {
+    const ep = payload.epochs[i];
+    let f = flux;
+    if (state.frame === "rest") {
+      if (ep.rv === null) {
+        omitted++;
+        return;
+      }
+      // Pixel at observed λ is at λ / (1 + v/c) in the star's rest frame
+      const factor = 1 + ep.rv / C_KMS;
+      f = interpLinear(wl, wl.map((w) => w / factor), flux);
+    }
+    if (state.show === "residual") {
+      const mean = payload.mean_flux;
+      f = f.map((y, k) => (y === null || mean[k] === null ? null : y - mean[k]));
+    }
+    rows.push(f);
+    epochs.push(ep);
+  });
+  return { rows, epochs, omitted };
+}
+
+function epochHover(ep) {
+  const rv = ep.rv === null ? "—" : `${ep.rv.toFixed(2)} km/s`;
+  return `t = ${ep.time.toFixed(3)} d<br>RV = ${rv}${ep.contaminated ? "<br>contaminated" : ""}`;
+}
+
+/** Tick positions for every k-th epoch so labels don't overlap. */
+function epochTicks(n, positions, epochs) {
+  const every = Math.max(1, Math.ceil(n / 15));
+  const vals = [];
+  const text = [];
+  for (let i = 0; i < n; i += every) {
+    vals.push(positions[i]);
+    text.push(epochs[i].time.toFixed(1));
+  }
+  return { tickvals: vals, ticktext: text };
+}
+
+function epochImage(div, wl, data, state) {
+  const flat = data.rows.flat();
+  const n = data.rows.length;
+  let zrange;
+  let colorscale;
+  if (state.show === "residual") {
+    const a = Math.max(Math.abs(percentile(flat, 1)), Math.abs(percentile(flat, 99))) || 0.1;
+    zrange = [-a, a];
+    colorscale = "RdBu";
+  } else {
+    zrange = [percentile(flat, 1), percentile(flat, 99)];
+    colorscale = "Viridis";
+  }
+  // Categorical rows labelled with time and RV: the hover shows the row
+  // label, so no per-pixel hover arrays are needed
+  const y = data.epochs.map((ep) => {
+    const rv = ep.rv === null ? "—" : `${ep.rv.toFixed(1)} km/s`;
+    return `t = ${ep.time.toFixed(3)} d, RV = ${rv}${ep.contaminated ? " (contaminated)" : ""}`;
+  });
+  const trace = {
+    type: "heatmap",
+    x: wl,
+    y,
+    z: data.rows,
+    zmin: zrange[0],
+    zmax: zrange[1],
+    colorscale,
+    colorbar: { title: { text: state.show === "residual" ? "Δ flux" : "Flux", side: "right" }, thickness: 12 },
+    hovertemplate: "λ = %{x:.3f} nm<br>%{y}<br>value = %{z:.3f}<extra></extra>",
+  };
+  const layout = baseLayout("", "Wavelength (nm)", "Epoch time (d)", {
+    height: Math.max(320, 14 * n + 140),
+    margin: { t: 20, r: 20, b: 50, l: 70 },
+  });
+  Object.assign(layout.yaxis, {
+    type: "category",
+    autorange: "reversed",
+    ...epochTicks(n, y, data.epochs),
+  });
+  Plotly.react(div, [trace], layout, { responsive: true });
+}
+
+// Ridges are averaged over this many pixels: 3 × 0.025 nm ≈ one RVS
+// resolution element (R ≈ 11 500), so little detail is lost while per-epoch
+// noise drops by √3 — otherwise noisy curves tangle into each other.
+const RIDGE_BIN = 3;
+
+/** Average consecutive groups of `size` points (nulls ignored). */
+function binRow(xs, ys, size) {
+  const bx = [];
+  const by = [];
+  for (let k = 0; k < xs.length; k += size) {
+    let sx = 0;
+    let sy = 0;
+    let ny = 0;
+    const end = Math.min(k + size, xs.length);
+    for (let j = k; j < end; j++) {
+      sx += xs[j];
+      if (ys[j] !== null) {
+        sy += ys[j];
+        ny++;
+      }
+    }
+    bx.push(sx / (end - k));
+    by.push(ny ? sy / ny : null);
+  }
+  return [bx, by];
+}
+
+function epochRidges(div, wl, data, state) {
+  const n = data.rows.length;
+  const binned = data.rows.map((row) => binRow(wl, row, RIDGE_BIN));
+  const flat = binned.flatMap(([, ys]) => ys);
+  const lo = percentile(flat, 1);
+  const hi = percentile(flat, 99);
+  // Spacing of half the robust range: deep lines still overlap the curve
+  // above (the Joy Division look) while noise stays within its own band
+  const dy = 0.5 * (hi - lo) || 0.05;
+  const traces = [];
+  const offsets = [];
+  // Earliest epoch at the top and drawn first (back); later epochs are
+  // drawn on top, and their background-coloured fill hides what's behind.
+  binned.forEach(([xs, vals], i) => {
+    const off = (n - 1 - i) * dy;
+    offsets.push(off);
+    const ys = vals.map((v) => (v === null ? null : v + off));
+    const floor = off + lo;
+    // Occluding fill: the curve (gaps at the floor) closed below the floor
+    const fillY = ys.map((y) => (y === null ? floor : y));
+    traces.push({
+      type: "scatter",
+      x: xs.concat([...xs].reverse()),
+      y: fillY.concat(xs.map(() => floor - dy)),
+      fill: "toself",
+      fillcolor: PLOTLY_BG,
+      line: { width: 0 },
+      hoverinfo: "skip",
+      showlegend: false,
+    });
+    const ep = data.epochs[i];
+    traces.push({
+      type: "scatter",
+      mode: "lines",
+      x: xs,
+      y: ys,
+      line: { color: ep.contaminated ? PLOTLY_DIM : PLOTLY_ACCENT, width: 1 },
+      hovertemplate: `λ = %{x:.3f} nm<br>${epochHover(ep)}<extra></extra>`,
+      showlegend: false,
+    });
+  });
+  const layout = baseLayout("", "Wavelength (nm)", "Epoch time (d)", {
+    height: Math.max(360, 12 * n + 200),
+    margin: { t: 20, r: 20, b: 50, l: 70 },
+  });
+  Object.assign(layout.yaxis, { showgrid: false, zeroline: false, ...epochTicks(n, offsets, data.epochs) });
+  layout.xaxis.showgrid = false;
+  Plotly.react(div, traces, layout, { responsive: true });
+}
+
+/** A row of toggle buttons; returns the element. */
+function segmented(label, options, current, onChange, disabled = {}) {
+  const wrap = document.createElement("div");
+  wrap.className = "segmented";
+  const lab = document.createElement("span");
+  lab.className = "segmented-label";
+  lab.textContent = label;
+  wrap.appendChild(lab);
+  options.forEach(([value, text]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = text;
+    b.className = "segmented-btn" + (value === current ? " active" : "");
+    if (disabled[value]) {
+      b.disabled = true;
+      b.title = disabled[value];
+    }
+    b.addEventListener("click", () => onChange(value));
+    wrap.appendChild(b);
+  });
+  return wrap;
+}
+
+const EPOCH_HASH = "#epoch-spectra";
+
+function parseEpochHash() {
+  if (!location.hash.startsWith(EPOCH_HASH)) return null;
+  const params = new URLSearchParams(location.hash.slice(EPOCH_HASH.length + 1));
+  return {
+    view: params.get("view") === "ridge" ? "ridge" : "image",
+    frame: params.get("frame") === "rest" ? "rest" : "barycentric",
+    show: params.get("show") === "residual" ? "residual" : "flux",
+  };
+}
+
+function renderEpochSpectra(body, payload, initial) {
+  const state = { view: "image", frame: "barycentric", show: "flux", ...initial };
+  const hasMean = Array.isArray(payload.mean_flux);
+  if (!hasMean) state.show = "flux";
+  if (state.show === "residual") state.frame = "rest"; // mean is rest-frame
+
+  body.innerHTML = "";
+  const controls = document.createElement("div");
+  controls.className = "epoch-controls";
+  const note = document.createElement("p");
+  note.className = "note";
+  const plot = document.createElement("div");
+  plot.className = "plot-container epoch-plot";
+  body.append(controls, plot, note);
+
+  function set(key, value) {
+    state[key] = value;
+    if (key === "show" && value === "residual") state.frame = "rest";
+    if (key === "frame" && value === "barycentric") state.show = "flux";
+    draw();
+  }
+
+  function draw() {
+    controls.innerHTML = "";
+    controls.append(
+      segmented("View", [["image", "Image"], ["ridge", "Ridges"]], state.view, (v) => set("view", v)),
+      segmented("Frame", [["barycentric", "Barycentric"], ["rest", "Rest frame"]], state.frame, (v) => set("frame", v)),
+      segmented("Show", [["flux", "Flux"], ["residual", "Residual"]], state.show, (v) => set("show", v),
+        hasMean ? {} : { residual: "No mean spectrum for this source" }),
+    );
+    const data = epochRows(payload, state);
+    const n = payload.epochs.length;
+    const parts = [`${n} epoch spectra, in time order (earliest at top).`];
+    parts.push(state.frame === "rest"
+      ? "Rest frame: each epoch shifted by its own epoch RV."
+      : "Barycentric frame, as stored: lines move with the star's radial velocity.");
+    if (data.omitted) parts.push(`${data.omitted} epoch(s) without a valid RV omitted.`);
+    if (state.show === "residual") parts.push("Residual = epoch − mean RVS spectrum.");
+    if (state.view === "ridge") parts.push(`Ridges are averaged in ${RIDGE_BIN}-pixel bins (≈ one resolution element).`);
+    note.textContent = parts.join(" ");
+    // Clear the previous plot with Plotly.purge, not innerHTML = "": wiping
+    // the DOM leaves Plotly's internal state on the div, and the next
+    // Plotly.react then patches a plot whose DOM is gone (renders nothing).
+    Plotly.purge(plot);
+    plot.innerHTML = "";
+    if (!data.rows.length) {
+      plot.innerHTML = '<p class="loading">No epochs to show in this frame.</p>';
+      return;
+    }
+    if (state.view === "ridge") epochRidges(plot, payload.wavelength, data, state);
+    else epochImage(plot, payload.wavelength, data, state);
+    // Shareable state in the URL hash
+    const hash = `${EPOCH_HASH}:view=${state.view}&frame=${state.frame}&show=${state.show}`;
+    history.replaceState(null, "", hash);
+  }
+  draw();
+}
+
+async function toggleEpochSpectra(block, initial = {}) {
+  const btn = block.querySelector(".epoch-spectra-btn");
+  const body = block.querySelector(".epoch-spectra-body");
+  if (block.dataset.loaded) {
+    const hidden = body.style.display === "none";
+    body.style.display = hidden ? "" : "none";
+    btn.textContent = hidden ? "Hide epoch spectra" : "Show epoch spectra";
+    return;
+  }
+  btn.disabled = true;
+  body.innerHTML = '<p class="loading">Loading epoch spectra…</p>';
+  const payload = await apiFetch(`${API_BASE}/epoch_spectra/${block.dataset.kind}/${SOURCE_ID}`);
+  btn.disabled = false;
+  if (!payload) {
+    body.innerHTML = '<p class="note">No epoch spectra available for this source.</p>';
+    btn.style.display = "none";
+    return;
+  }
+  block.dataset.loaded = "1";
+  btn.textContent = "Hide epoch spectra";
+  renderEpochSpectra(body, payload, initial);
+}
+
+function initEpochSpectra() {
+  const blocks = document.querySelectorAll(".epoch-spectra");
+  blocks.forEach((block) => {
+    block.querySelector(".epoch-spectra-btn").addEventListener("click", () => toggleEpochSpectra(block));
+  });
+  // A shared link with #epoch-spectra:... opens the viewer in that state
+  const fromHash = parseEpochHash();
+  if (fromHash && blocks.length) toggleEpochSpectra(blocks[0], fromHash);
+}
+
+// ---------------------------------------------------------------------------
 // Galactic Kinematics
 // ---------------------------------------------------------------------------
 
@@ -910,6 +1236,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (has("xp")) loadXP();
   loadTimeseries();
   renderAbundances();
+  initEpochSpectra();
   loadKinematics();
   loadOrbit();
   loadSimbadNames();

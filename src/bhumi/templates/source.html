@@ -270,6 +270,13 @@
         <div id="rvs-plot" class="plot-container">
           <p class="loading">Checking for RVS spectrum...</p>
         </div>
+        {% if release.has("epoch_rvs_spectra") %}
+        <!-- Per-epoch spectra: loaded on demand (hundreds of kB) -->
+        <div class="epoch-spectra" id="rvs-epochs" data-kind="rvs">
+          <button type="button" class="ext-link-btn epoch-spectra-btn">Show epoch spectra</button>
+          <div class="epoch-spectra-body"></div>
+        </div>
+        {% endif %}
       </section>
       {% endif %}
 

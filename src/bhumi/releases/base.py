@@ -41,6 +41,10 @@ CAP_EPOCH_RV = "epoch_rv"  # time series: epoch radial velocities
 CAP_EPOCH_ASTROM = "epoch_astrom"  # time series: epoch astrometry
 CAP_NOTEBOOK = "notebook"  # downloadable reproduction notebook
 CAP_ACTIONS = "actions"  # orbital actions from a value-added catalog
+CAP_EPOCH_RVS_SPECTRA = "epoch_rvs_spectra"  # per-transit RVS spectra
+
+# Epoch-spectra kinds and the capability each needs ("xp" planned, TODO.md)
+EPOCH_SPECTRA_CAPS = {"rvs": CAP_EPOCH_RVS_SPECTRA}
 
 TIMESERIES_KINDS = (CAP_EPOCH_PHOT, CAP_EPOCH_RV, CAP_EPOCH_ASTROM)
 # Random-source kinds every release supports; a release may add its own
@@ -192,6 +196,29 @@ class Release(ABC):
                 ],
                 "best": <first element of matches, or None>,
             }
+        """
+        return None
+
+    def get_epoch_spectra(self, kind: str, source_id: int) -> dict[str, Any] | None:
+        """Per-epoch spectra of one kind ("rvs"), or None.
+
+        Returns::
+
+            {
+                "kind": "rvs",
+                "wavelength": [...],          # nm, common grid
+                "frame": "barycentric",       # frame of "flux"
+                "epochs": [                   # sorted by time
+                    {"transit_id": int, "time": float,   # days since J2010.0
+                     "rv": float | None, "rv_error": float | None,  # km/s
+                     "contaminated": bool, "combined_ccds": int},
+                ],
+                "flux": [[...], ...],         # one row per epoch; NaN → None
+                "mean_flux": [...] | None,    # rest-frame mean spectrum
+            }
+
+        The viewer shifts epochs to the rest frame with their epoch RV
+        (λ_rest = λ / (1 + v/c)); residuals are taken against ``mean_flux``.
         """
         return None
 

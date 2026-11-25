@@ -33,6 +33,7 @@ from markupsafe import Markup
 from bhumi import gspspec, nss, science
 from bhumi.releases.base import (
     CAP_ACTIONS,
+    CAP_EPOCH_RVS_SPECTRA,
     CAP_ASTRO_PARAMS,
     CAP_CROSSMATCH,
     CAP_EPOCH_ASTROM,
@@ -63,6 +64,7 @@ TABLES = {
     "EpochPhotometry": "Photometry/EpochPhotometry",
     "EpochAstrometry": "Astrometry/EpochAstrometry",
     "RvsEpochParametersSingle": "Spectroscopy/RvsEpochParametersSingle",
+    "RvsEpochSpectrum": "Spectroscopy/RvsEpochSpectrum",
     "RvsEpochParametersDouble": "Spectroscopy/RvsEpochParametersDouble",
     "ApRvs": "Astrophysical_parameters/ApRvs",
     "ApChem": "Astrophysical_parameters/ApChem",
@@ -159,6 +161,7 @@ class DR4Release(Release):
         {
             CAP_RVS,
             CAP_RVS_PARAMS,
+            CAP_EPOCH_RVS_SPECTRA,
             CAP_ASTRO_PARAMS,
             CAP_VARI,
             CAP_NSS,
@@ -320,6 +323,68 @@ class DR4Release(Release):
             "wavelength": RVS_WAVELENGTH_NM.round(3).tolist(),
             "flux": _round_list(flux, 5),
             "flux_error": _round_list(err, 5),
+        }
+
+    def get_epoch_spectra(self, kind: str, source_id: int) -> dict[str, Any] | None:
+        """Per-transit RVS spectra (barycentric) with each epoch's RV."""
+        if kind != "rvs":
+            return None
+        tbl = self._read(
+            "RvsEpochSpectrum",
+            source_id,
+            ["transit_id", "obs_time_rv", "flux", "combined_ccds", "is_contaminated"],
+        )
+        if tbl is None:
+            return None
+        rows = sorted(
+            tbl.to_pylist(),
+            key=lambda r: r["obs_time_rv"] if r["obs_time_rv"] is not None else np.inf,
+        )
+
+        # Epoch RVs, joined on transit_id; only valid RVs are used for shifts
+        rvs: dict[int, tuple[float, float | None]] = {}
+        params = self._read(
+            "RvsEpochParametersSingle",
+            source_id,
+            [
+                "transit_id",
+                "radial_velocity",
+                "radial_velocity_error",
+                "rv_validity_flag",
+            ],
+        )
+        for r in params.to_pylist() if params is not None else []:
+            rv = to_python(r["radial_velocity"])
+            if r["rv_validity_flag"] and rv is not None:
+                rvs[r["transit_id"]] = (rv, to_python(r["radial_velocity_error"]))
+
+        epochs, flux = [], []
+        for r in rows:
+            f = r["flux"] or []
+            if len(f) != len(RVS_WAVELENGTH_NM):
+                continue
+            rv, rv_err = rvs.get(r["transit_id"], (None, None))
+            epochs.append(
+                {
+                    "transit_id": int(r["transit_id"]),
+                    "time": to_python(r["obs_time_rv"]),
+                    "rv": round(rv, 3) if rv is not None else None,
+                    "rv_error": round(rv_err, 3) if rv_err is not None else None,
+                    "contaminated": bool(r["is_contaminated"]),
+                    "combined_ccds": to_python(r["combined_ccds"]),
+                }
+            )
+            flux.append(_round_list(f, 4))
+        if not epochs:
+            return None
+        mean = self.get_rvs_spectrum(source_id)
+        return {
+            "kind": "rvs",
+            "wavelength": RVS_WAVELENGTH_NM.round(3).tolist(),
+            "frame": "barycentric",
+            "epochs": epochs,
+            "flux": flux,
+            "mean_flux": mean["flux"] if mean else None,
         }
 
     # -- parameters, variability, multiplicity ------------------------------

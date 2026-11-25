@@ -312,6 +312,7 @@ def dr4_root(tmp_path_factory, dr3_ids) -> Path:
         root / "Spectroscopy" / "RvsEpochParametersSingle",
         {"000": [{
             "source_id": rv_ids, "obs_time_rv": np.tile(np.linspace(1800, 3500, 5), 3),
+            "transit_id": np.arange(15, dtype=np.int64) + 1000,
             "radial_velocity": rv_vals.astype(np.float32),
             "radial_velocity_error": np.full(15, 1.0, dtype=np.float32),
             "rv_validity_flag": valid, "outlier_status": outlier,
@@ -412,6 +413,24 @@ def dr4_root(tmp_path_factory, dr3_ids) -> Path:
             "reference_time": np.array([2000.0]),
         }]},
     )  # fmt: skip
+    # RVS epoch spectra for source 0, stored out of time order. Transits
+    # 1000/1001 have valid epoch RVs (10 km/s); 9999 has no RV row.
+    import pyarrow as pa  # noqa: F811
+
+    ep_flux = [np.ones(961, dtype=np.float32) * v for v in (0.9, 1.0, 1.1)]
+    ep_flux[2][5] = np.nan
+    write_dr4_table(
+        root / "Spectroscopy" / "RvsEpochSpectrum",
+        {"000": [{
+            "source_id": np.repeat(ids[0], 3),
+            "transit_id": np.array([9999, 1000, 1001], dtype=np.int64),
+            "obs_time_rv": np.array([3000.0, 1800.0, 2225.0]),
+            "flux": pa.array(ep_flux, pa.list_(pa.float32())),
+            "combined_ccds": np.array([3, 3, 2], dtype=np.int32),
+            "is_contaminated": np.array([False, False, True]),
+        }]},
+    )  # fmt: skip
+
     # SB2 epoch RVs for source 3: primary valid, secondary partly invalid
     write_dr4_table(
         root / "Spectroscopy" / "RvsEpochParametersDouble",

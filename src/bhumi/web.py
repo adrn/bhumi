@@ -22,6 +22,7 @@ from bhumi.releases.base import (
     CAP_NOTEBOOK,
     CAP_RVS,
     CAP_RVS_PARAMS,
+    EPOCH_SPECTRA_CAPS,
     CAP_XP,
     TIMESERIES_KINDS,
     Release,
@@ -243,6 +244,19 @@ def make_release_router(
         result = release.get_xp_spectrum(source_id, source)
         if result is None:
             raise HTTPException(status_code=404, detail="No XP spectrum available")
+        return result
+
+    @router.get("/api/epoch_spectra/{kind}/{source_id}")
+    def api_epoch_spectra(kind: str, source_id: int) -> dict:
+        """All per-epoch spectra of a kind ("rvs") for the epoch-spectra viewer."""
+        cap = EPOCH_SPECTRA_CAPS.get(kind)
+        if cap is None or not release.has(cap):
+            raise HTTPException(
+                status_code=404, detail=f"No {kind!r} epoch spectra in this release"
+            )
+        result = release.get_epoch_spectra(kind, source_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="No epoch spectra available")
         return result
 
     @router.get("/api/timeseries/{kind}/{source_id}")
