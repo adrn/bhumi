@@ -77,7 +77,7 @@ async function loadCMD() {
 
   // Fetch API data and precomputed density in parallel
   const [data, cmdDen] = await Promise.all([
-    apiFetch(`/api/cmd/${SOURCE_ID}`),
+    apiFetch(`${API_BASE}/cmd/${SOURCE_ID}`),
     _cmdDensity || fetchDensity("/static/cmd_density.json"),
   ]);
   _cmdDensity = cmdDen;
@@ -182,7 +182,7 @@ async function loadRVS() {
   const section = document.getElementById("rvs-section");
   const container = document.getElementById("rvs-plot");
 
-  const data = await apiFetch(`/api/rvs/${SOURCE_ID}`);
+  const data = await apiFetch(`${API_BASE}/rvs/${SOURCE_ID}`);
   if (!data) {
     section.style.display = "none";
     return;
@@ -239,7 +239,7 @@ async function loadXP() {
 
   if (!section || !container) return;
 
-  const data = await apiFetch(`/api/xp/${SOURCE_ID}`);
+  const data = await apiFetch(`${API_BASE}/xp/${SOURCE_ID}`);
   if (!data) {
     section.style.display = "none";
     return;
@@ -334,7 +334,7 @@ async function loadKinematics() {
 
   // Fetch kinematics + density data in parallel
   const [gc, toomreDen, sausageDen] = await Promise.all([
-    apiFetch(`/api/kinematics/${SOURCE_ID}`),
+    apiFetch(`${API_BASE}/kinematics/${SOURCE_ID}`),
     _toomreDensity || fetchDensity("/static/toomre_density.json"),
     _sausageDensity || fetchDensity("/static/sausage_density.json"),
   ]);
@@ -500,7 +500,7 @@ async function loadOrbit() {
 
   let data;
   try {
-    const resp = await fetch(`/api/orbit/${SOURCE_ID}`);
+    const resp = await fetch(`${API_BASE}/orbit/${SOURCE_ID}`);
     if (!resp.ok) {
       let detail = `HTTP ${resp.status}`;
       try {
@@ -608,6 +608,49 @@ async function loadOrbit() {
 }
 
 // ---------------------------------------------------------------------------
+// SIMBAD alternate names (fetched after page load; SIMBAD can be slow/down)
+// ---------------------------------------------------------------------------
+
+async function loadSimbadNames() {
+  const el = document.getElementById("alt-names");
+  if (!el) return;
+
+  const data = await apiFetch(`${API_BASE}/simbad/${SOURCE_ID}`);
+  el.textContent = "";
+
+  if (!data || data.error) {
+    const em = document.createElement("em");
+    em.textContent = "Unable to look up alternate names via SIMBAD.";
+    el.appendChild(em);
+    return;
+  }
+
+  if (data.names && data.names.length) {
+    const strong = document.createElement("strong");
+    strong.textContent = "Also known as:";
+    el.appendChild(strong);
+    el.appendChild(document.createTextNode(" " + data.names.join(" · ")));
+  } else {
+    const em = document.createElement("em");
+    em.textContent = "No other names known in SIMBAD.";
+    el.appendChild(em);
+  }
+
+  // Turn the header source ID into a SIMBAD link if the object is known
+  const header = document.getElementById("source-id-header");
+  if (data.url && header) {
+    const a = document.createElement("a");
+    a.href = data.url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.className = "source-id-header source-id-link";
+    a.id = header.id;
+    a.textContent = header.textContent;
+    header.replaceWith(a);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Aladin Lite Sky Viewer
 // ---------------------------------------------------------------------------
 
@@ -655,7 +698,7 @@ function initAladin() {
         if (!object || !object.data) return;
         var sid = object.data.Source || object.data.source_id;
         if (sid && String(sid) !== SOURCE_ID) {
-          window.open(`/?source_id=${sid}`, "_blank");
+          window.open(`${URL_BASE}/?source_id=${sid}`, "_blank");
         }
       });
     })
@@ -674,6 +717,7 @@ document.addEventListener("DOMContentLoaded", () => {
   loadXP();
   loadKinematics();
   loadOrbit();
+  loadSimbadNames();
   initAladin();
 
   // Collapsible cards

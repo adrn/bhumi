@@ -26,6 +26,9 @@ GALCEN_FRAME = coord.Galactocentric(
 # Milky Way potential for orbit integration
 MW_POTENTIAL = gp.MilkyWayPotential(version="v2")
 
+# Maximum number of CMD neighbor stars returned to the frontend
+MAX_CMD_NEIGHBORS = 10_000
+
 # Orbit integration parameters: 8 Gyr backward
 ORBIT_DT = -0.5 * u.Myr
 ORBIT_N_STEPS = 16_000
@@ -420,3 +423,62 @@ def generate_narrative(
     if orbit_desc:
         return f"This star may be on a {orbit_desc}."
     return None
+
+
+# ---------------------------------------------------------------------------
+# Color-magnitude diagram
+# ---------------------------------------------------------------------------
+def cmd_from_arrays(
+    source_id: int,
+    all_ids: np.ndarray,
+    parallax: np.ndarray,
+    g_mag: np.ndarray,
+    bp_mag: np.ndarray,
+    rp_mag: np.ndarray,
+    max_neighbors: int = MAX_CMD_NEIGHBORS,
+) -> dict[str, Any] | None:
+    """Build CMD payload (target + subsampled neighbors) from column arrays.
+
+    Shared by all releases: callers supply the columns for the stars near the
+    target (DR3: same HDF5 chunk; DR4: same parquet row group).
+    """
+    valid = (
+        np.isfinite(parallax)
+        & (parallax > 0)
+        & np.isfinite(g_mag)
+        & np.isfinite(bp_mag)
+        & np.isfinite(rp_mag)
+    )
+    target_rows = np.flatnonzero(all_ids == source_id)
+    if target_rows.size == 0:
+        logger.warning("source_id=%d not found in CMD neighbors", source_id)
+        return None
+    if not valid[target_rows[0]]:
+        logger.warning(
+            "source_id=%d has invalid photometry/parallax for CMD", source_id
+        )
+        return None
+
+    ids = all_ids[valid]
+    # M_G = G + 5 log10(parallax_mas) - 10
+    abs_g = g_mag[valid] + 5.0 * np.log10(parallax[valid]) - 10.0
+    bp_rp = bp_mag[valid] - rp_mag[valid]
+    target_idx = int(np.flatnonzero(ids == source_id)[0])
+
+    n_stars = len(abs_g)
+    if n_stars > max_neighbors:
+        rng = np.random.default_rng(seed=source_id)
+        keep = rng.choice(n_stars, size=max_neighbors, replace=False)
+        if target_idx not in keep:
+            keep[0] = target_idx  # always include the target
+        keep.sort()
+        abs_g, bp_rp, ids = abs_g[keep], bp_rp[keep], ids[keep]
+        target_idx = int(np.flatnonzero(ids == source_id)[0])
+
+    return {
+        "bp_rp": bp_rp.tolist(),
+        "abs_g": abs_g.tolist(),
+        "target_bp_rp": float(bp_rp[target_idx]),
+        "target_abs_g": float(abs_g[target_idx]),
+        "n_stars": len(abs_g),
+    }

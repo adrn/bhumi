@@ -26,7 +26,9 @@ import gala.dynamics as gd
 import h5py
 import numpy as np
 
-from bhumi.data import GAIA_SOURCE_DIR
+from bhumi.config import Settings
+
+GAIA_SOURCE_DIR = Settings.from_env().dr3_root / "GaiaSource"
 
 # ---------------------------------------------------------------------------
 # Configuration

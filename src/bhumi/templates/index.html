@@ -11,11 +11,11 @@
       <h1>Bhumi</h1>
       <p class="subtitle">Gaia Source Inspector</p>
 
-      <form action="/" method="get" class="search-form">
+      <form action="{{ url_base }}/" method="get" class="search-form">
         <input
           type="text"
           name="source_id"
-          placeholder="Enter Gaia DR3 source_id"
+          placeholder="Enter {{ release.label }} source_id"
           autofocus
           required
           class="search-input"
@@ -24,9 +24,9 @@
       </form>
 
       <div class="random-buttons">
-        <button class="random-btn" onclick="loadRandom(this, '/api/random')">Random star 🎲</button>
-        <button class="random-btn" onclick="loadRandom(this, '/api/random/spectra')">Random star with spectra </button>
-        <!-- <button class="random-btn" onclick="loadRandom(this, '/api/random/orbit')">Random star with orbit</button> -->
+        <button class="random-btn" onclick="loadRandom(this, '{{ api_base }}/random')">Random star 🎲</button>
+        <button class="random-btn" onclick="loadRandom(this, '{{ api_base }}/random/spectra')">Random star with spectra </button>
+        <!-- <button class="random-btn" onclick="loadRandom(this, '{{ api_base }}/random/orbit')">Random star with orbit</button> -->
       </div>
 
       {% if error %}
@@ -43,7 +43,7 @@
           const resp = await fetch(endpoint);
           const data = await resp.json();
           if (data.source_id) {
-            window.location.href = `/?source_id=${data.source_id}`;
+            window.location.href = `{{ url_base }}/?source_id=${data.source_id}`;
           }
         } catch (e) {
           btn.textContent = label;

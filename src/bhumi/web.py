@@ -1,0 +1,237 @@
+"""Per-release routes: the source page and the JSON API used by the frontend.
+
+``make_release_router(release, ...)`` returns an APIRouter that the app mounts
+at ``/{release.name}``. Handlers are plain ``def`` so FastAPI runs the blocking
+I/O and computation in its thread pool instead of on the event loop.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, Response
+from fastapi.templating import Jinja2Templates
+
+from bhumi import notebook, science
+from bhumi.releases.base import (
+    CAP_RVS,
+    CAP_XP,
+    RANDOM_KINDS,
+    TIMESERIES_KINDS,
+    Release,
+    parse_source_id,
+)
+from bhumi.simbad import get_simbad_names
+
+logger = logging.getLogger(__name__)
+
+
+def _safe(what: str, source_id: int, fn, *args) -> Any:
+    """Call an optional lookup; log and return None on any failure."""
+    try:
+        return fn(*args)
+    except Exception:
+        logger.exception("%s lookup failed for %d", what, source_id)
+        return None
+
+
+def make_release_router(
+    release: Release,
+    templates: Jinja2Templates,
+    all_releases: dict[str, Release],
+) -> APIRouter:
+    """Build the page + API routes for one release."""
+    router = APIRouter()
+    base_ctx = {
+        "release": release,
+        "releases": all_releases,
+        "url_base": f"/{release.name}",
+        "api_base": f"/{release.name}/api",
+    }
+
+    def _get_source_or_404(source_id: int) -> dict[str, Any]:
+        source = release.get_source(source_id)
+        if source is None:
+            raise HTTPException(status_code=404, detail="Source not found")
+        return source
+
+    # -- page ---------------------------------------------------------------
+
+    @router.get("", response_class=HTMLResponse, include_in_schema=False)
+    @router.get("/", response_class=HTMLResponse)
+    def page(
+        request: Request, source_id: str | None = Query(default=None)
+    ) -> HTMLResponse:
+        """Landing page, or source detail page if ``source_id`` is given."""
+        if source_id is None:
+            return templates.TemplateResponse(request, "index.html", base_ctx)
+
+        sid = parse_source_id(source_id)
+        if sid is None:
+            return templates.TemplateResponse(
+                request,
+                "index.html",
+                {
+                    **base_ctx,
+                    "error": f"Invalid source ID: '{source_id}'. Please enter a valid "
+                    f"{release.label} source_id (19-digit integer).",
+                },
+            )
+
+        source = release.get_source(sid)
+        if source is None:
+            return templates.TemplateResponse(
+                request,
+                "index.html",
+                {
+                    **base_ctx,
+                    "error": f"Source ID {sid} not found in the {release.label} data.",
+                },
+            )
+
+        enriched = science.compute_derived_quantities(source)
+        vac = _safe("VAC", sid, release.get_vac, sid) or {}
+        astro_params = _safe("Astrophysical params", sid, release.get_astro_params, sid)
+        variability = _safe("Variability", sid, release.get_variability, sid)
+        nss_orbit = _safe("NSS orbit", sid, release.get_nss_orbit, sid)
+        crossmatch = _safe("Cross-match", sid, release.get_crossmatch, sid)
+
+        # Orbit computed server-side for the narrative description
+        galcen = orbit_params = None
+        if enriched.get("has_6d"):
+            try:
+                galcen = science.compute_galactocentric(enriched)
+                orbit_result = science.compute_orbit(enriched)
+                if orbit_result is not None:
+                    orbit_params = orbit_result["params"]
+            except Exception:
+                logger.exception("Server-side orbit failed for %d", sid)
+
+        narrative = science.generate_narrative(vac.get("zhang"), galcen, orbit_params)
+
+        return templates.TemplateResponse(
+            request,
+            "source.html",
+            {
+                **base_ctx,
+                "source": enriched,
+                "source_id": sid,
+                "andrae": vac.get("andrae"),
+                "zhang": vac.get("zhang"),
+                "vac_dr3_source_id": vac.get("dr3_source_id"),
+                "astro_params": astro_params,
+                "variability": variability,
+                "nss_orbit": nss_orbit,
+                "crossmatch": crossmatch,
+                "narrative": narrative,
+            },
+        )
+
+    # -- JSON API -----------------------------------------------------------
+
+    @router.get("/api/simbad/{source_id}")
+    def api_simbad(source_id: int) -> dict:
+        """SIMBAD alternate names (fetched by the frontend after page load)."""
+        return get_simbad_names(release.label, source_id)
+
+    @router.get("/api/random")
+    @router.get("/api/random/{kind}")
+    def api_random(kind: str = "any") -> dict:
+        """A random source_id; kind is one of "any", "spectra", "orbit"."""
+        if kind not in RANDOM_KINDS:
+            raise HTTPException(status_code=404, detail=f"Unknown kind {kind!r}")
+        source_id = release.random_source_id(kind)
+        if source_id is None:
+            raise HTTPException(
+                status_code=500, detail="Could not pick a random source"
+            )
+        return {"source_id": str(source_id)}
+
+    @router.get("/api/source/{source_id}")
+    def api_source(source_id: int) -> dict:
+        return science.compute_derived_quantities(_get_source_or_404(source_id))
+
+    @router.get("/api/cmd/{source_id}")
+    def api_cmd(source_id: int) -> dict:
+        result = release.get_cmd_neighbors(source_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="CMD data not available")
+        return result
+
+    @router.get("/api/rvs/{source_id}")
+    def api_rvs(source_id: int) -> dict:
+        if not release.has(CAP_RVS):
+            raise HTTPException(
+                status_code=404, detail="No RVS spectra in this release"
+            )
+        source = _get_source_or_404(source_id)
+        result = release.get_rvs_spectrum(source_id, source)
+        if result is None:
+            raise HTTPException(status_code=404, detail="No RVS spectrum available")
+        return result
+
+    @router.get("/api/xp/{source_id}")
+    def api_xp(source_id: int) -> dict:
+        if not release.has(CAP_XP):
+            raise HTTPException(status_code=404, detail="No XP spectra in this release")
+        source = _get_source_or_404(source_id)
+        result = release.get_xp_spectrum(source_id, source)
+        if result is None:
+            raise HTTPException(status_code=404, detail="No XP spectrum available")
+        return result
+
+    @router.get("/api/timeseries/{kind}/{source_id}")
+    def api_timeseries(kind: str, source_id: int) -> dict:
+        if kind not in TIMESERIES_KINDS or not release.has(kind):
+            raise HTTPException(
+                status_code=404, detail=f"No {kind!r} time series in this release"
+            )
+        result = release.get_timeseries(kind, source_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="No time series available")
+        return result
+
+    @router.get("/api/kinematics/{source_id}")
+    def api_kinematics(source_id: int) -> dict:
+        enriched = science.compute_derived_quantities(_get_source_or_404(source_id))
+        galcen = science.compute_galactocentric(enriched)
+        if galcen is None:
+            raise HTTPException(status_code=404, detail="No 6D phase-space info")
+        return galcen
+
+    @router.get("/api/orbit/{source_id}")
+    def api_orbit(source_id: int) -> dict:
+        enriched = science.compute_derived_quantities(_get_source_or_404(source_id))
+        try:
+            galcen = science.compute_galactocentric(enriched)
+            orbit = science.compute_orbit(enriched)
+        except Exception:
+            logger.exception("Orbit computation failed for source_id=%d", source_id)
+            raise HTTPException(status_code=500, detail="Orbit computation failed")
+
+        if orbit is None or galcen is None:
+            raise HTTPException(status_code=404, detail="No 6D phase-space info")
+        return {"galactocentric": galcen, "orbit": orbit}
+
+    @router.get("/api/notebook/{source_id}")
+    def api_notebook(source_id: int) -> Response:
+        """A downloadable Jupyter notebook for this source."""
+        source = _get_source_or_404(source_id)
+        enriched = science.compute_derived_quantities(source)
+        nb_json = notebook.generate_notebook(
+            source_id,
+            enriched,
+            has_rvs=bool(source.get("has_rvs")),
+            has_xp=bool(source.get("has_xp_continuous")),
+            has_6d=bool(enriched.get("has_6d")),
+        )
+        filename = f"gaia_{release.name}_{source_id}.ipynb"
+        return Response(
+            content=nb_json,
+            media_type="application/x-ipynb+json",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    return router

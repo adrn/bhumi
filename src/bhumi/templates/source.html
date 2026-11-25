@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Bhumi — Gaia DR3 {{ source_id }}</title>
+    <title>Bhumi — {{ release.label }} {{ source_id }}</title>
     <link rel="stylesheet" href="/static/style.css" />
     <link rel="stylesheet" href="https://aladin.u-strasbg.fr/AladinLite/api/v2/latest/aladin.min.css" />
     <script
@@ -13,25 +13,21 @@
   </head>
   <body>
     <header>
-      <a href="/" class="home-link">Bhumi</a>
-      {% if simbad and simbad.url %}
-      <a href="{{ simbad.url }}" target="_blank" rel="noopener" class="source-id-header source-id-link">Gaia DR3 {{ source_id }}</a>
-      {% else %}
-      <span class="source-id-header">Gaia DR3 {{ source_id }}</span>
-      {% endif %}
+      <a href="{{ url_base }}/" class="home-link">Bhumi</a>
+      <span class="source-id-header" id="source-id-header">{{ release.label }} {{ source_id }}</span>
       <div class="nav-menu-wrapper">
         <button class="nav-menu-btn" id="nav-menu-btn" aria-label="Jump to section">&#x22EE;</button>
         <div class="nav-menu" id="nav-menu"></div>
       </div>
       <div class="external-links">
         <a
-          href="/api/notebook/{{ source_id }}"
+          href="{{ api_base }}/notebook/{{ source_id }}"
           class="ext-link-btn notebook-btn"
-          download="gaia_dr3_{{ source_id }}.ipynb"
+          download="gaia_{{ release.name }}_{{ source_id }}.ipynb"
           >Download Notebook 📓</a
         >
         <a
-          href="https://simbad.u-strasbg.fr/simbad/sim-id?Ident=Gaia+DR3+{{ source_id }}"
+          href="https://simbad.u-strasbg.fr/simbad/sim-id?Ident={{ release.label | replace(" ", "+") }}+{{ source_id }}"
           target="_blank"
           rel="noopener"
           class="ext-link-btn"
@@ -48,22 +44,12 @@
     </header>
 
     <main>
-      {% if narrative or simbad %}
       <div class="narrative">
         {% if narrative %}<p>{{ narrative }}</p>{% endif %}
-        {% if simbad %}
-        <p class="alt-names">
-          {% if simbad.error %}
-          <em>Unable to look up alternate names via SIMBAD.</em>
-          {% elif simbad.names %}
-          <strong>Also known as:</strong> {{ simbad.names | join(' · ') }}
-          {% else %}
-          <em>No other names known in SIMBAD.</em>
-          {% endif %}
+        <p class="alt-names" id="alt-names">
+          <em>Looking up alternate names in SIMBAD…</em>
         </p>
-        {% endif %}
       </div>
-      {% endif %}
 
       <!-- Sky Viewer -->
       <section class="card" id="section-sky-viewer">
@@ -277,6 +263,9 @@
       {% if andrae or zhang or astro_params %}
       <section class="card" id="section-stellar-params">
         <h2>Stellar Parameters</h2>
+        {% if vac_dr3_source_id is not none and vac_dr3_source_id != source_id %}
+        <p class="note">Value-added catalog values are for the matched Gaia DR3 source {{ vac_dr3_source_id }}.</p>
+        {% endif %}
 
         {% if astro_params %}
         <h3>Gaia DR3 Pipeline</h3>
@@ -604,6 +593,9 @@
     </footer>
 
     <script>
+      const RELEASE = {{ release.name | tojson }};
+      const URL_BASE = {{ url_base | tojson }};
+      const API_BASE = {{ api_base | tojson }};
       const SOURCE_ID = "{{ source_id }}";
       const HAS_6D = {{ source.has_6d | tojson }};
       const SOURCE_RA = {{ source.ra }};
