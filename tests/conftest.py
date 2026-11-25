@@ -145,3 +145,47 @@ def vac_paths(tmp_path_factory, dr3_ids) -> tuple[Path, Path]:
         for c in ("feh_confidence", "teff_confidence", "logg_confidence"):
             f[c] = np.ones(n, dtype=np.float16)
     return andrae, zhang
+
+
+# ---------------------------------------------------------------------------
+# DR4-style region-partitioned parquet tables
+# ---------------------------------------------------------------------------
+
+
+def write_dr4_table(
+    table_dir: Path,
+    files_by_region: dict[str, list[dict]],
+    row_group_size: int = 4,
+    files_per_sector: int = 2,
+) -> list[str]:
+    """Write a DR4-layout parquet table plus its ``_MD5SUM.txt`` manifest.
+
+    ``files_by_region`` maps region name → list of column dicts, one per file,
+    already in source_id order. Files are spread over sectors of
+    ``files_per_sector`` files each. Returns the relative file paths.
+    """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    name = table_dir.name
+    rels = []
+    for region, files in files_by_region.items():
+        for k, cols in enumerate(files):
+            sector = k // files_per_sector + 1
+            rel = (
+                f"data/region={region}/sector_{sector:03d}/"
+                f"{name}_{region}_{sector:03d}_{k + 1:03d}.parquet"
+            )
+            (table_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+            pq.write_table(
+                pa.table(cols), table_dir / rel, row_group_size=row_group_size
+            )
+            rels.append(rel)
+    # Manifest in shuffled order: readers must not rely on its ordering
+    lines = [f"{'0' * 32}  ./{r}\n" for r in reversed(rels)]
+    (table_dir / "_MD5SUM.txt").write_text("".join(lines))
+    return rels
+
+
+def dr4_sid(hp8: int, k: int) -> int:
+    return (hp8 << 43) + 10 + k
