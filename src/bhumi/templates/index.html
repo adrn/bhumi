@@ -12,8 +12,10 @@
   <form action="{{ url_base }}/" method="get" class="search-form">
     <input
       type="text"
-      name="source_id"
-      placeholder="Enter {{ release.label }} source_id"
+      name="q"
+      value="{{ query or '' }}"
+      placeholder="{{ release.label }} source_id, Gaia designation, or name"
+      title="e.g. 414379239290221312, Gaia DR3 414379239290221312, or HD 4925"
       autofocus
       required
       class="search-input"

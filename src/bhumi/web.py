@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from bhumi import notebook, science
@@ -26,6 +27,7 @@ from bhumi.releases.base import (
     Release,
     parse_source_id,
 )
+from bhumi.resolve import resolve
 from bhumi.simbad import get_simbad_names
 
 logger = logging.getLogger(__name__)
@@ -88,22 +90,36 @@ def make_release_router(
     @router.get("", response_class=HTMLResponse, include_in_schema=False)
     @router.get("/", response_class=HTMLResponse)
     def page(
-        request: Request, source_id: str | None = Query(default=None)
+        request: Request,
+        source_id: str | None = Query(default=None),
+        q: str | None = Query(default=None),
+        resolved_from: str | None = Query(default=None, alias="from"),
     ) -> HTMLResponse:
-        """Landing page, or source detail page if ``source_id`` is given."""
-        if source_id is None:
+        """Landing page, or a source page.
+
+        ``source_id`` is the canonical, shareable form. ``q`` (the search
+        box) may also be a Gaia designation or an object name: it is resolved
+        (see ``bhumi.resolve``) and redirected to ``?source_id=…&from=…``.
+        A non-numeric ``source_id`` is treated like ``q``.
+        """
+        text = q if q is not None else source_id
+        if text is None:
             return templates.TemplateResponse(request, "index.html", base_ctx)
 
-        sid = parse_source_id(source_id)
-        if sid is None:
-            return templates.TemplateResponse(
-                request,
-                "index.html",
-                {
-                    **base_ctx,
-                    "error": f"Invalid source ID: '{source_id}'. Please enter a valid "
-                    f"{release.label} source_id (19-digit integer).",
-                },
+        sid = parse_source_id(text)
+        if q is not None or sid is None:
+            res = resolve(text, release, all_releases)
+            if not res.ok:
+                return templates.TemplateResponse(
+                    request,
+                    "index.html",
+                    {**base_ctx, "error": res.error, "query": text},
+                )
+            params = {"source_id": res.source_id}
+            if parse_source_id(text) is None:
+                params["from"] = res.query
+            return RedirectResponse(
+                f"/{release.name}/?{urlencode(params)}", status_code=303
             )
 
         source = release.get_source(sid)
@@ -157,12 +173,24 @@ def make_release_router(
                 "variability": variability,
                 "nss_orbit": nss_orbit,
                 "crossmatch": crossmatch,
+                "resolved_from": resolved_from,
                 "release_links": release_links(release, all_releases, crossmatch),
                 "narrative": narrative,
             },
         )
 
     # -- JSON API -----------------------------------------------------------
+
+    @router.get("/api/resolve")
+    def api_resolve(q: str) -> dict:
+        """Resolve a source_id, Gaia designation, or object name (see bhumi.resolve)."""
+        res = resolve(q, release, all_releases)
+        return {
+            "query": res.query,
+            "source_id": str(res.source_id) if res.ok else None,
+            "error": res.error,
+            "steps": res.steps,
+        }
 
     @router.get("/api/simbad/{source_id}")
     def api_simbad(source_id: int) -> dict:

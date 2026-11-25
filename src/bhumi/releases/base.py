@@ -222,6 +222,14 @@ class Release(ABC):
         """
         return None
 
+    def source_id_from(self, release: str, source_id: int) -> int | None:
+        """This release's source_id for ``source_id`` in another ``release``.
+
+        Uses the cross-match (probable matches only); None if there is no
+        cross-match to that release or no probable counterpart.
+        """
+        return None
+
     def dr3_source_id_for(self, source_id: int) -> int | None:
         """The DR3 source_id used to look up DR3-keyed value-added catalogs."""
         return None

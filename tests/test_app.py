@@ -106,12 +106,13 @@ def test_landing_pages(client):
     for rel, label in [("dr3", "Gaia DR3"), ("dr4", "Gaia DR4")]:
         r = client.get(f"/{rel}/")
         assert r.status_code == 200
-        assert f"Enter {label} source_id" in r.text
+        assert f"{label} source_id, Gaia designation, or name" in r.text
         assert f"/{rel}/api/random" in r.text
     assert client.get("/dr3").status_code == 200  # no trailing slash
 
 
 def test_source_page(client, dr3_ids, monkeypatch):
+    # The name service must never be called while rendering a page
     monkeypatch.setattr(simbad, "_query", lambda name: pytest.fail("SIMBAD called"))
     sid = int(dr3_ids[2])
     r = client.get(f"/dr3/?source_id={sid}")
@@ -121,8 +122,12 @@ def test_source_page(client, dr3_ids, monkeypatch):
     assert "Andrae+2023" in r.text  # VAC section rendered
 
 
-def test_source_page_errors(client):
-    assert "Invalid source ID" in client.get("/dr3/?source_id=abc").text
+def test_source_page_errors(client, monkeypatch):
+    monkeypatch.setattr(simbad, "_query", lambda name: None)  # unknown name
+    monkeypatch.setattr(simbad, "_cache", simbad.OrderedDict())
+    assert (
+        "was not found by the name resolver" in client.get("/dr3/?source_id=abc").text
+    )
     assert "not found in the Gaia DR3 data" in client.get("/dr3/?source_id=12345").text
     assert "not found in the Gaia DR4 data" in client.get("/dr4/?source_id=12345").text
     # Error pages still offer the release switcher
@@ -166,11 +171,13 @@ def test_simbad_endpoint_uses_release_label(client, monkeypatch):
 
     def fake_query(name):
         seen.append(name)
-        return {"names": ["HD 1"], "error": False, "url": "u"}
+        return [name, "HD 1"]
 
     monkeypatch.setattr(simbad, "_query", fake_query)
     monkeypatch.setattr(simbad, "_down_until", 0.0)
-    assert client.get("/dr4/api/simbad/99").json()["names"] == ["HD 1"]
+    monkeypatch.setattr(simbad, "_cache", simbad.OrderedDict())
+    data = client.get("/dr4/api/simbad/99").json()
+    assert data["names"] == ["HD 1"] and data["url"].endswith("Gaia+DR4+99")
     assert seen == ["Gaia DR4 99"]
     client.get("/dr4/api/simbad/99")  # cached: not queried again
     assert seen == ["Gaia DR4 99"]
@@ -185,6 +192,7 @@ def test_simbad_failure_backs_off(monkeypatch):
 
     monkeypatch.setattr(simbad, "_query", boom)
     monkeypatch.setattr(simbad, "_down_until", 0.0)
+    monkeypatch.setattr(simbad, "_cache", simbad.OrderedDict())
     assert simbad.get_simbad_names("Gaia DR3", 1)["error"] is True
     assert simbad.get_simbad_names("Gaia DR3", 2)["error"] is True
     assert calls == ["Gaia DR3 1"]  # second call skipped during backoff

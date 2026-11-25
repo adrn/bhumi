@@ -36,7 +36,6 @@ from bhumi.releases.base import (
     CAP_XP,
     Release,
     cached_by_source,
-    format_crossmatch,
     to_python,
 )
 from bhumi.storage.parquet_table import ParquetTable
@@ -409,45 +408,21 @@ class DR3Release(Release):
 
     @cached_by_source()
     def get_crossmatch(self, source_id: int) -> dict[str, Any] | None:
-        """DR4 counterpart(s), from DR4's Dr3Neighbourhood table.
+        """DR4 counterpart(s), from DR4's Dr3Neighbourhood table."""
+        if self.dr4_crossmatch is None:
+            return None
+        from bhumi.releases.dr4 import dr3_to_dr4_crossmatch
 
-        That table is keyed by DR4 source_id, but the DR3 source_id encodes
-        the same sky position, so the region is computable and only that
-        region's (single) file is scanned for ``dr3_source_id``.
-        """
-        xm = self.dr4_crossmatch
-        if xm is None or not xm.available:
-            return None
-        try:
-            region = xm.regions.region_for_source_id(source_id)
-            if region is None:
-                return None
-            tbl = xm.read_region_where(
-                region,
-                "dr3_source_id",
-                source_id,
-                columns=[
-                    "source_id",
-                    "angular_distance",
-                    "magnitude_difference",
-                    "probable_match",
-                ],
+        return dr3_to_dr4_crossmatch(self.dr4_crossmatch, source_id)
+
+    def source_id_from(self, release: str, source_id: int) -> int | None:
+        if release == "dr4" and self.dr4_crossmatch is not None:
+            from bhumi.releases.dr4 import dr4_to_dr3_crossmatch, probable_match_id
+
+            return probable_match_id(
+                dr4_to_dr3_crossmatch(self.dr4_crossmatch, source_id)
             )
-        except Exception as e:
-            logger.error("DR4 cross-match failed for %d: %s", source_id, e)
-            return None
-        if tbl is None:
-            return None
-        matches = [
-            {
-                "source_id": int(r["source_id"]),
-                "angular_distance_mas": to_python(r["angular_distance"]),
-                "magnitude_difference": to_python(r["magnitude_difference"]),
-                "probable_match": bool(r["probable_match"]),
-            }
-            for r in tbl.to_pylist()
-        ]
-        return format_crossmatch("dr4", matches)
+        return None
 
     # -- random selection ---------------------------------------------------
 

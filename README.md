@@ -6,7 +6,10 @@ currently serves [DR3](https://www.cosmos.esa.int/web/gaia/dr3) (HEALPix-chunked
 HDF5 files) and DR4 (the region-partitioned parquet bulk download), side by
 side.
 
-Enter a `source_id` and get a summary page: astrometry and photometry with
+Enter a `source_id`, a Gaia designation (`Gaia DR3 <id>`, `Gaia EDR3 <id>`,
+`Gaia DR4 <id>` — mapped to the release you are browsing through the local
+DR3↔DR4 cross-match), or an object name (e.g. `HD 4925`, resolved with the CDS
+Sesame/SIMBAD service) and get a summary page: astrometry and photometry with
 derived quantities, a color–magnitude diagram, spectra, pipeline and RVS
 (GSP-Spec) stellar parameters and abundances, value-added catalogs,
 variability and binarity, Galactic kinematics and an orbit (when full 6D
@@ -23,6 +26,7 @@ Each release is served under its own path; pages are shareable:
 | ------------------------- | ------------------------------------------- |
 | `/dr3/`, `/dr4/`          | Landing page for a release                  |
 | `/dr4/?source_id=<id>`    | Source page                                 |
+| `/dr4/?q=<name or id>`    | Resolve a name/designation, then redirect   |
 | `/dr4/api/...`            | JSON API used by the page (`/docs` for all) |
 | `/`, `/?source_id=<id>`   | Redirect to the default release             |
 | `/api/...` (un-prefixed)  | Redirect to the default release's API       |

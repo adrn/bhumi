@@ -48,6 +48,7 @@
 
     <main>
       <div class="narrative">
+        {% if resolved_from %}<p class="note resolved-from">Resolved from “{{ resolved_from }}”.</p>{% endif %}
         {% if narrative %}<p>{{ narrative }}</p>{% endif %}
         {% if crossmatch and crossmatch.best %}
         {% set xm = crossmatch.best %}

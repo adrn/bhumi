@@ -393,33 +393,16 @@ class DR4Release(Release):
 
     @cached_by_source()
     def get_crossmatch(self, source_id: int) -> dict[str, Any] | None:
-        tbl = self._read(
-            "Dr3Neighbourhood",
-            source_id,
-            [
-                "dr3_source_id",
-                "angular_distance",
-                "magnitude_difference",
-                "probable_match",
-            ],
-        )
-        if tbl is None:
-            return None
-        matches = [
-            {
-                "source_id": int(r["dr3_source_id"]),
-                "angular_distance_mas": to_python(r["angular_distance"]),
-                "magnitude_difference": to_python(r["magnitude_difference"]),
-                "probable_match": bool(r["probable_match"]),
-            }
-            for r in tbl.to_pylist()
-        ]
-        return format_crossmatch("dr3", matches)
+        return dr4_to_dr3_crossmatch(self.table("Dr3Neighbourhood"), source_id)
 
     def dr3_source_id_for(self, source_id: int) -> int | None:
-        xm = self.get_crossmatch(source_id)
-        best = xm and xm["best"]
-        return best["source_id"] if best and best["probable_match"] else None
+        return probable_match_id(self.get_crossmatch(source_id))
+
+    def source_id_from(self, release: str, source_id: int) -> int | None:
+        if release == "dr3":
+            xm = dr3_to_dr4_crossmatch(self.table("Dr3Neighbourhood"), source_id)
+            return probable_match_id(xm)
+        return None
 
     # -- time series --------------------------------------------------------
 
@@ -865,3 +848,62 @@ def _kepler_model(r: dict[str, Any]) -> dict[str, float] | None:
         "K2": float(k2) if k2 is not None and np.isfinite(k2) else None,
         "gamma": float(r["center_of_mass_velocity"]),
     }
+
+
+# ---------------------------------------------------------------------------
+# DR3 <-> DR4 cross-match (Dr3Neighbourhood), shared by both releases
+# ---------------------------------------------------------------------------
+
+_XM_COLUMNS = ["angular_distance", "magnitude_difference", "probable_match"]
+
+
+def _xm_rows(tbl, id_column: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "source_id": int(r[id_column]),
+            "angular_distance_mas": to_python(r["angular_distance"]),
+            "magnitude_difference": to_python(r["magnitude_difference"]),
+            "probable_match": bool(r["probable_match"]),
+        }
+        for r in tbl.to_pylist()
+    ]
+
+
+def dr4_to_dr3_crossmatch(table: ParquetTable, dr4_id: int) -> dict[str, Any] | None:
+    """DR3 counterparts of a DR4 source (table is keyed by DR4 source_id)."""
+    if not table.available:
+        return None
+    try:
+        tbl = table.read(dr4_id, ["dr3_source_id", *_XM_COLUMNS])
+    except Exception as e:
+        logger.error("DR3 cross-match failed for DR4 %d: %s", dr4_id, e)
+        return None
+    return format_crossmatch("dr3", _xm_rows(tbl, "dr3_source_id")) if tbl else None
+
+
+def dr3_to_dr4_crossmatch(table: ParquetTable, dr3_id: int) -> dict[str, Any] | None:
+    """DR4 counterparts of a DR3 source.
+
+    The table is keyed by DR4 source_id, but the DR3 source_id encodes the
+    same sky position, so the region is computable and only that region's
+    (single) file is scanned for ``dr3_source_id``.
+    """
+    if not table.available:
+        return None
+    try:
+        region = table.regions.region_for_source_id(dr3_id)
+        if region is None:
+            return None
+        tbl = table.read_region_where(
+            region, "dr3_source_id", dr3_id, columns=["source_id", *_XM_COLUMNS]
+        )
+    except Exception as e:
+        logger.error("DR4 cross-match failed for DR3 %d: %s", dr3_id, e)
+        return None
+    return format_crossmatch("dr4", _xm_rows(tbl, "source_id")) if tbl else None
+
+
+def probable_match_id(xm: dict[str, Any] | None) -> int | None:
+    """The best counterpart's source_id, if it is flagged a probable match."""
+    best = xm and xm["best"]
+    return best["source_id"] if best and best["probable_match"] else None
