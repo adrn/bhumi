@@ -24,6 +24,7 @@ import numpy as np
 from bhumi.science import cmd_from_arrays
 from bhumi.releases.base import (
     CAP_ASTRO_PARAMS,
+    CAP_NOTEBOOK,
     CAP_NSS,
     CAP_RVS,
     CAP_VAC,
@@ -123,7 +124,7 @@ class DR3Release(Release):
     name = "dr3"
     label = "Gaia DR3"
     capabilities = frozenset(
-        {CAP_RVS, CAP_XP, CAP_ASTRO_PARAMS, CAP_VARI, CAP_NSS, CAP_VAC}
+        {CAP_RVS, CAP_XP, CAP_ASTRO_PARAMS, CAP_VARI, CAP_NSS, CAP_VAC, CAP_NOTEBOOK}
     )
 
     def __init__(self, root: Path, vac: ValueAddedCatalogs | None = None) -> None:
@@ -180,6 +181,13 @@ class DR3Release(Release):
         sort_idx = np.argsort(raw_ids)
         logger.info("NssTwoBodyOrbit index loaded: %d rows", len(raw_ids))
         return raw_ids[sort_idx], sort_idx
+
+    def warm_up(self) -> None:
+        super().warm_up()
+        for idx in ("source_index", "rvs_index", "xp_index", "vari_index", "ap_index"):
+            getattr(self, idx)
+        if self.nss_file.exists():
+            self._nss_index
 
     # -- core ---------------------------------------------------------------
 

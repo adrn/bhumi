@@ -1,4 +1,4 @@
-/* Bhumi — Gaia DR3 Viewer styles */
+/* Bhumi — Gaia source viewer styles */
 
 :root {
   --bg: #0f1117;
@@ -524,6 +524,63 @@ footer {
   color: var(--text-dim);
   font-size: 0.8rem;
   border-top: 1px solid var(--border);
+}
+
+/* Release switcher (segmented control) */
+.release-switcher {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 0.85rem;
+}
+
+.release-tab {
+  padding: 0.25rem 0.75rem;
+  color: var(--text-dim);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.release-tab + .release-tab {
+  border-left: 1px solid var(--border);
+}
+
+a.release-tab:hover {
+  color: var(--accent-bright);
+  background: var(--bg);
+}
+
+.release-tab.active {
+  color: var(--bg);
+  background: var(--accent);
+  font-weight: 500;
+}
+
+.landing .release-switcher {
+  margin-bottom: 1.5rem;
+}
+
+/* Cross-match line in the narrative box */
+.crossmatch {
+  font-size: 0.92rem;
+}
+
+.crossmatch a {
+  font-family: var(--font-mono);
+}
+
+.crossmatch .note {
+  margin-left: 0.4em;
+}
+
+/* Time series */
+.timeseries-block + .timeseries-block {
+  margin-top: 1.5rem;
+}
+
+.timeseries-panels .plot-container + .plot-container {
+  margin-top: 1rem;
 }
 
 /* Responsive */

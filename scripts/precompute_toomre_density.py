@@ -5,7 +5,7 @@ Iterates all GaiaSource HDF5 chunk files, selects sources with well-measured
 parallaxes (S/N > 5, parallax > 0) and measured radial velocities, computes
 Galactocentric velocities in bulk, and accumulates 2D log-density histograms.
 
-Outputs two JSON files into src/bhumi/static/:
+Outputs two JSON files into src/bhumi/static/dr3/:
   - toomre_density.json   : -v_phi vs sqrt(v_R^2 + v_z^2)
   - sausage_density.json  : v_r (spherical) vs -v_phi
 
@@ -34,7 +34,7 @@ GAIA_SOURCE_DIR = Settings.from_env().dr3_root / "GaiaSource"
 # Configuration
 # ---------------------------------------------------------------------------
 
-OUTPUT_DIR = Path(__file__).resolve().parent.parent / "src" / "bhumi" / "static"
+OUTPUT_DIR = Path(__file__).resolve().parent.parent / "src" / "bhumi" / "static" / "dr3"
 
 # Galactocentric frame (must match science.py)
 coord.galactocentric_frame_defaults.set("v4.0")

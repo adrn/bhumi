@@ -7,7 +7,7 @@ absolute G magnitude, and accumulates a 2D log-density histogram of
 (BP − RP) vs M_G.
 
 Outputs:
-    src/bhumi/static/cmd_density.json
+    src/bhumi/static/dr3/cmd_density.json
 
 Usage:
     uv run python scripts/precompute_cmd_density.py
@@ -31,7 +31,7 @@ GAIA_SOURCE_DIR = Settings.from_env().dr3_root / "GaiaSource"
 # Configuration
 # ---------------------------------------------------------------------------
 
-OUTPUT_DIR = Path(__file__).resolve().parent.parent / "src" / "bhumi" / "static"
+OUTPUT_DIR = Path(__file__).resolve().parent.parent / "src" / "bhumi" / "static" / "dr3"
 
 # Axis ranges (must match app.js CMD plot)
 BP_RP_RANGE = (-1.0, 6.0)  # mag

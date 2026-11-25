@@ -63,6 +63,12 @@ class ValueAddedCatalogs:
         self._andrae = _LazyH5(andrae_path)
         self._zhang = _LazyH5(zhang_path)
 
+    def warm_up(self) -> None:
+        """Open both catalog files (if present) ahead of the first lookup."""
+        for cat in (self._andrae, self._zhang):
+            if cat.available:
+                cat.get()
+
     def andrae(self, dr3_source_id: int) -> dict[str, Any] | None:
         """Teff, log g, [M/H] from Andrae+2023, or None if not in the catalog."""
         if not self._andrae.available:

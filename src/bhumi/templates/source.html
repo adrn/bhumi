@@ -1,31 +1,34 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Bhumi — {{ release.label }} {{ source_id }}</title>
-    <link rel="stylesheet" href="/static/style.css" />
+{% extends "base.html" %}
+{% from "_macros.html" import release_switcher %}
+
+{% block title %}Bhumi — {{ release.label }} {{ source_id }}{% endblock %}
+
+{% block head %}
     <link rel="stylesheet" href="https://aladin.u-strasbg.fr/AladinLite/api/v2/latest/aladin.min.css" />
     <script
       src="https://cdn.plot.ly/plotly-2.35.2.min.js"
       charset="utf-8"
     ></script>
-  </head>
-  <body>
+{% endblock %}
+
+{% block body %}
     <header>
       <a href="{{ url_base }}/" class="home-link">Bhumi</a>
       <span class="source-id-header" id="source-id-header">{{ release.label }} {{ source_id }}</span>
+      {{ release_switcher(release, release_links) }}
       <div class="nav-menu-wrapper">
         <button class="nav-menu-btn" id="nav-menu-btn" aria-label="Jump to section">&#x22EE;</button>
         <div class="nav-menu" id="nav-menu"></div>
       </div>
       <div class="external-links">
+        {% if release.has("notebook") %}
         <a
           href="{{ api_base }}/notebook/{{ source_id }}"
           class="ext-link-btn notebook-btn"
           download="gaia_{{ release.name }}_{{ source_id }}.ipynb"
           >Download Notebook 📓</a
         >
+        {% endif %}
         <a
           href="https://simbad.u-strasbg.fr/simbad/sim-id?Ident={{ release.label | replace(" ", "+") }}+{{ source_id }}"
           target="_blank"
@@ -46,6 +49,18 @@
     <main>
       <div class="narrative">
         {% if narrative %}<p>{{ narrative }}</p>{% endif %}
+        {% if crossmatch and crossmatch.best %}
+        {% set xm = crossmatch.best %}
+        {% set xm_label = releases[crossmatch.release].label if crossmatch.release in releases else crossmatch.release | upper %}
+        <p class="crossmatch">
+          <strong>{{ xm_label }} counterpart:</strong>
+          {% if crossmatch.release in releases %}
+          <a href="/{{ crossmatch.release }}/?source_id={{ xm.source_id }}">{{ xm.source_id }}</a>
+          {% else %}{{ xm.source_id }}{% endif %}
+          {% if xm.angular_distance_mas is not none %}<span class="note">({{ "%.1f"|format(xm.angular_distance_mas) }} mas{% if not xm.probable_match %}, not flagged as a probable match{% endif %})</span>{% endif %}
+          {% if crossmatch.matches | length > 1 %}<span class="note">· {{ crossmatch.matches | length - 1 }} other candidate(s)</span>{% endif %}
+        </p>
+        {% endif %}
         <p class="alt-names" id="alt-names">
           <em>Looking up alternate names in SIMBAD…</em>
         </p>
@@ -236,28 +251,49 @@
 
         <h3>Color–Magnitude Diagram</h3>
         <div class="plot-wrapper">
-          <span class="plot-info">i<span class="plot-info-tooltip">Background density: all Gaia DR3 sources with parallax S/N &gt; 8 and valid BP/RP photometry (~130M stars). Colored points: stars from the same HEALPix chunk file as this source.</span></span>
+          <span class="plot-info">i<span class="plot-info-tooltip">Background density: all {{ release.label }} sources with parallax S/N &gt; 8 and valid BP/RP photometry (~130M stars). Colored points: stars from the same data file as this source.</span></span>
           <div id="cmd-plot" class="plot-container">
             <p class="loading">Loading CMD...</p>
           </div>
         </div>
       </section>
 
-      <!-- RVS Spectrum Section (conditionally shown) -->
+      <!-- Spectra (hidden by JS if the source has none) -->
+      {% if release.has("rvs") %}
       <section class="card" id="rvs-section">
         <h2>RVS Spectrum</h2>
         <div id="rvs-plot" class="plot-container">
           <p class="loading">Checking for RVS spectrum...</p>
         </div>
       </section>
+      {% endif %}
 
-      <!-- XP Sampled Spectrum Section (conditionally shown) -->
+      {% if release.has("xp") %}
       <section class="card" id="xp-section">
         <h2>XP Sampled Spectrum (BP/RP)</h2>
         <div id="xp-plot" class="plot-container">
           <p class="loading">Checking for XP spectrum...</p>
         </div>
       </section>
+      {% endif %}
+
+      <!-- Time series: one block per kind the release provides; each is
+           filled by JS and hidden if the source has no data of that kind -->
+      {% set ts_kinds = [("epoch_phot", "Epoch Photometry"), ("epoch_rv", "Epoch Radial Velocities"), ("epoch_astrom", "Epoch Astrometry")] %}
+      {% set ts_enabled = ts_kinds | selectattr("0", "in", release.capabilities) | list %}
+      {% if ts_enabled %}
+      <section class="card" id="section-timeseries">
+        <h2>Time Series</h2>
+        {% for kind, title in ts_enabled %}
+        <div class="timeseries-block" id="ts-{{ kind }}" data-kind="{{ kind }}">
+          <h3>{{ title }}</h3>
+          <div class="timeseries-panels">
+            <p class="loading">Loading {{ title | lower }}...</p>
+          </div>
+        </div>
+        {% endfor %}
+      </section>
+      {% endif %}
 
       <!-- Stellar Parameters (value-added catalogs) -->
       {% if andrae or zhang or astro_params %}
@@ -268,7 +304,7 @@
         {% endif %}
 
         {% if astro_params %}
-        <h3>Gaia DR3 Pipeline</h3>
+        <h3>{{ release.label }} Pipeline</h3>
         <div class="two-col-grid">
           <table class="data-table">
             <tbody>
@@ -461,6 +497,7 @@
       {% endif %}
 
       <!-- Variability & Multiplicity -->
+      {% if release.has("vari") or release.has("nss") %}
       <section class="card" id="section-variability">
         <h2>Variability &amp; Multiplicity</h2>
 
@@ -488,7 +525,7 @@
           </tbody>
         </table>
         {% else %}
-        <p class="note">No variability detected in Gaia DR3.</p>
+        <p class="note">No variability detected in {{ release.label }}.</p>
         {% endif %}
 
         {% if nss_orbit %}
@@ -524,12 +561,13 @@
         {% elif not variability %}
         <p class="note">
           This source has no variability flag or non-single-star solution in
-          Gaia DR3, suggesting it is likely a non-variable single star.
+          {{ release.label }}, suggesting it is likely a non-variable single star.
         </p>
         {% else %}
-        <p class="note">No non-single-star solution in Gaia DR3.</p>
+        <p class="note">No non-single-star solution in {{ release.label }}.</p>
         {% endif %}
       </section>
+      {% endif %}
 
       <!-- Galactic Kinematics (only if 6D) -->
       {% if source.has_6d %}
@@ -553,11 +591,11 @@
           <h3>Velocity Diagrams</h3>
           <div class="two-col-grid">
             <div class="plot-wrapper">
-              <span class="plot-info">i<span class="plot-info-tooltip">Background density: all Gaia DR3 sources with parallax S/N &gt; 5, valid radial velocity, and proper motions (~33M stars). Dashed circles show constant total velocity offsets (50, 100, 150 km/s) from the LSR.</span></span>
+              <span class="plot-info">i<span class="plot-info-tooltip">Background density: all {{ release.label }} sources with parallax S/N &gt; 5, valid radial velocity, and proper motions (~33M stars). Dashed circles show constant total velocity offsets (50, 100, 150 km/s) from the LSR.</span></span>
               <div id="toomre-plot" class="plot-container"></div>
             </div>
             <div class="plot-wrapper">
-              <span class="plot-info">i<span class="plot-info-tooltip">Background density: all Gaia DR3 sources with parallax S/N &gt; 5, valid radial velocity, and proper motions (~33M stars). Spherical radial velocity vs. azimuthal velocity in Galactocentric coordinates.</span></span>
+              <span class="plot-info">i<span class="plot-info-tooltip">Background density: all {{ release.label }} sources with parallax S/N &gt; 5, valid radial velocity, and proper motions (~33M stars). Spherical radial velocity vs. azimuthal velocity in Galactocentric coordinates.</span></span>
               <div id="sausage-plot" class="plot-container"></div>
             </div>
           </div>
@@ -586,21 +624,21 @@
       </section>
       {% endif %}
     </main>
+{% endblock %}
 
-    <footer>
-      <p>Made by <a href="https://github.com/adrn" target="_blank" rel="noopener">@adrn</a> · Hosted at the <a href="https://flatironinstitute.org/" target="_blank" rel="noopener">Flatiron Institute</a> · <a href="https://www.cosmos.esa.int/web/gaia/" target="_blank" rel="noopener">Data from ESA/Gaia/DPAC</a></p>
-      <p>Problems or ideas? <a href="https://github.com/adrn/bhumi/issues" target="_blank" rel="noopener">Open an issue</a></p>
-    </footer>
-
+{% block scripts %}
     <script>
       const RELEASE = {{ release.name | tojson }};
+      const RELEASE_LABEL = {{ release.label | tojson }};
+      const CAPABILITIES = {{ release.capabilities | sort | list | tojson }};
       const URL_BASE = {{ url_base | tojson }};
       const API_BASE = {{ api_base | tojson }};
+      // Aladin overlays the DR3 VizieR catalog; clicks open the DR3 page if served
+      const DR3_URL_BASE = {{ ("/dr3" if "dr3" in releases else none) | tojson }};
       const SOURCE_ID = "{{ source_id }}";
       const HAS_6D = {{ source.has_6d | tojson }};
       const SOURCE_RA = {{ source.ra }};
       const SOURCE_DEC = {{ source.dec }};
     </script>
     <script src="/static/app.js"></script>
-  </body>
-</html>
+{% endblock %}

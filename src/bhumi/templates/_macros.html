@@ -1,0 +1,19 @@
+{#
+  Segmented control linking to each enabled release. `release_links` maps
+  release name → {url, label, counterpart}: on a source page, `counterpart`
+  is true when the link goes to the cross-matched source in that release.
+#}
+{% macro release_switcher(release, release_links) %}
+{% if release_links | length > 1 %}
+<nav class="release-switcher" aria-label="Data release">
+  {% for name, link in release_links.items() %}
+  {% if name == release.name %}
+  <span class="release-tab active" aria-current="true">{{ link.label }}</span>
+  {% else %}
+  <a class="release-tab" href="{{ link.url }}"
+     title="{{ 'Matched source in ' ~ link.label if link.counterpart else link.label ~ ' home' }}">{{ link.label }}{% if link.counterpart %} ↗{% endif %}</a>
+  {% endif %}
+  {% endfor %}
+</nav>
+{% endif %}
+{% endmacro %}

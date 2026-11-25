@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 
 from bhumi import notebook, science
 from bhumi.releases.base import (
+    CAP_NOTEBOOK,
     CAP_RVS,
     CAP_XP,
     RANDOM_KINDS,
@@ -37,6 +38,28 @@ def _safe(what: str, source_id: int, fn, *args) -> Any:
         return None
 
 
+def release_links(
+    current: Release,
+    all_releases: dict[str, Release],
+    crossmatch: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Links for the release switcher, keyed by release name.
+
+    Each link goes to that release's landing page, except when ``crossmatch``
+    names a counterpart in that release, in which case it goes straight to
+    the counterpart's source page.
+    """
+    best = (crossmatch or {}).get("best")
+    links: dict[str, dict[str, Any]] = {}
+    for name, rel in all_releases.items():
+        link = {"label": rel.label, "url": f"/{name}/", "counterpart": False}
+        if name != current.name and best and crossmatch.get("release") == name:
+            link["url"] = f"/{name}/?source_id={best['source_id']}"
+            link["counterpart"] = True
+        links[name] = link
+    return links
+
+
 def make_release_router(
     release: Release,
     templates: Jinja2Templates,
@@ -49,6 +72,7 @@ def make_release_router(
         "releases": all_releases,
         "url_base": f"/{release.name}",
         "api_base": f"/{release.name}/api",
+        "release_links": release_links(release, all_releases),
     }
 
     def _get_source_or_404(source_id: int) -> dict[str, Any]:
@@ -125,6 +149,7 @@ def make_release_router(
                 "variability": variability,
                 "nss_orbit": nss_orbit,
                 "crossmatch": crossmatch,
+                "release_links": release_links(release, all_releases, crossmatch),
                 "narrative": narrative,
             },
         )
@@ -218,6 +243,8 @@ def make_release_router(
     @router.get("/api/notebook/{source_id}")
     def api_notebook(source_id: int) -> Response:
         """A downloadable Jupyter notebook for this source."""
+        if not release.has(CAP_NOTEBOOK):
+            raise HTTPException(status_code=404, detail="No notebook for this release")
         source = _get_source_or_404(source_id)
         enriched = science.compute_derived_quantities(source)
         nb_json = notebook.generate_notebook(

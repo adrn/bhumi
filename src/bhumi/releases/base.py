@@ -35,6 +35,7 @@ CAP_CROSSMATCH = "crossmatch"  # counterpart in another release
 CAP_EPOCH_PHOT = "epoch_phot"  # time series: epoch photometry
 CAP_EPOCH_RV = "epoch_rv"  # time series: epoch radial velocities
 CAP_EPOCH_ASTROM = "epoch_astrom"  # time series: epoch astrometry
+CAP_NOTEBOOK = "notebook"  # downloadable reproduction notebook
 
 TIMESERIES_KINDS = (CAP_EPOCH_PHOT, CAP_EPOCH_RV, CAP_EPOCH_ASTROM)
 RANDOM_KINDS = ("any", "spectra", "orbit")
@@ -76,6 +77,15 @@ class Release(ABC):
     def has(self, capability: str) -> bool:
         return capability in self.capabilities
 
+    def warm_up(self) -> None:
+        """Build indexes / open files ahead of the first request (optional).
+
+        Called once at startup in a background thread; must be safe to run
+        concurrently with requests.
+        """
+        if self.vac is not None and self.has(CAP_VAC):
+            self.vac.warm_up()
+
     # -- required -----------------------------------------------------------
 
     @abstractmethod
@@ -116,11 +126,42 @@ class Release(ABC):
         return None
 
     def get_crossmatch(self, source_id: int) -> dict[str, Any] | None:
-        """Counterpart(s) in another release: {"release": "dr3", "matches": [...]}."""
+        """Counterpart(s) of this source in another release, or None.
+
+        Returns::
+
+            {
+                "release": "dr3",          # the other release's URL name
+                "matches": [               # sorted best-first
+                    {"source_id": int, "angular_distance_mas": float | None,
+                     "magnitude_difference": float | None, "probable_match": bool},
+                ],
+                "best": <first element of matches, or None>,
+            }
+        """
         return None
 
     def get_timeseries(self, kind: str, source_id: int) -> dict[str, Any] | None:
-        """Time-series data for one of TIMESERIES_KINDS, or None."""
+        """Time-series data for one of TIMESERIES_KINDS, or None.
+
+        Returns a release-agnostic plot description (see ``app.js``
+        ``renderTimeseries``)::
+
+            {
+                "kind": "epoch_phot",
+                "n_points": int,
+                "panels": [
+                    {
+                        "title": str, "x_label": str, "y_label": str,
+                        "invert_y": bool,
+                        "series": [
+                            {"name": "G", "x": [...], "y": [...],
+                             "y_err": [...] | None, "flagged": [bool] | None},
+                        ],
+                    },
+                ],
+            }
+        """
         return None
 
     def dr3_source_id_for(self, source_id: int) -> int | None:

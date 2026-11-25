@@ -92,3 +92,10 @@ def test_random(dr3, dr3_ids):
     assert dr3.random_source_id("spectra") in ids
     sid = dr3.random_source_id("orbit")
     assert sid in ids and dr3.get_source(sid)["parallax"] > 0
+
+
+def test_warm_up_builds_indexes(dr3_root, vac_paths):
+    rel = DR3Release(dr3_root, vac=ValueAddedCatalogs(*vac_paths))
+    rel.warm_up()
+    assert "_source_index" in rel.__dict__ and "_nss_index" in rel.__dict__
+    assert rel.vac._andrae._file is not None

@@ -69,18 +69,14 @@ function buildTableHTML(rows) {
 // CMD Plot
 // ---------------------------------------------------------------------------
 
-// Cache for CMD density
-let _cmdDensity = null;
-
 async function loadCMD() {
   const container = document.getElementById("cmd-plot");
 
   // Fetch API data and precomputed density in parallel
   const [data, cmdDen] = await Promise.all([
     apiFetch(`${API_BASE}/cmd/${SOURCE_ID}`),
-    _cmdDensity || fetchDensity("/static/cmd_density.json"),
+    fetchDensity(`/static/${RELEASE}/cmd_density.json`),
   ]);
-  _cmdDensity = cmdDen;
 
   if (!data) {
     container.innerHTML = '<p class="loading">CMD data not available.</p>';
@@ -175,19 +171,23 @@ async function loadCMD() {
 }
 
 // ---------------------------------------------------------------------------
-// RVS Spectrum
+// Spectra (RVS, XP) — shared renderer
 // ---------------------------------------------------------------------------
 
-async function loadRVS() {
-  const section = document.getElementById("rvs-section");
-  const container = document.getElementById("rvs-plot");
+/**
+ * Fetch a spectrum ({wavelength, flux, flux_error}) and plot it with a ±1σ
+ * band. Hides the whole section if the source has no such spectrum.
+ */
+async function loadSpectrum({ sectionId, plotId, endpoint, title, yLabel }) {
+  const section = document.getElementById(sectionId);
+  const container = document.getElementById(plotId);
+  if (!section || !container) return;
 
-  const data = await apiFetch(`${API_BASE}/rvs/${SOURCE_ID}`);
+  const data = await apiFetch(endpoint);
   if (!data) {
     section.style.display = "none";
     return;
   }
-
   container.innerHTML = "";
 
   const spectrum = {
@@ -198,11 +198,8 @@ async function loadRVS() {
     line: { color: PLOTLY_ACCENT, width: 1.2 },
     name: "Flux",
   };
-
-  // Error band (flux ± error)
   const upper = data.flux.map((f, i) => f + data.flux_error[i]);
   const lower = data.flux.map((f, i) => f - data.flux_error[i]);
-
   const errorBand = {
     x: data.wavelength.concat([...data.wavelength].reverse()),
     y: upper.concat([...lower].reverse()),
@@ -214,85 +211,135 @@ async function loadRVS() {
     hoverinfo: "skip",
   };
 
-  const layout = baseLayout(
-    "RVS Mean Spectrum",
-    "Wavelength (nm)",
-    "Normalized flux",
-    {
-      showlegend: true,
-      legend: { x: 0.02, y: 0.98, bgcolor: "rgba(0,0,0,0)" },
-    },
-  );
+  const layout = baseLayout(title, "Wavelength (nm)", yLabel, {
+    showlegend: true,
+    legend: { x: 0.02, y: 0.98, bgcolor: "rgba(0,0,0,0)" },
+  });
+  Plotly.newPlot(container, [errorBand, spectrum], layout, { responsive: true });
+}
 
-  Plotly.newPlot(container, [errorBand, spectrum], layout, {
-    responsive: true,
+function loadRVS() {
+  return loadSpectrum({
+    sectionId: "rvs-section",
+    plotId: "rvs-plot",
+    endpoint: `${API_BASE}/rvs/${SOURCE_ID}`,
+    title: "RVS Mean Spectrum",
+    yLabel: "Normalized flux",
+  });
+}
+
+function loadXP() {
+  return loadSpectrum({
+    sectionId: "xp-section",
+    plotId: "xp-plot",
+    endpoint: `${API_BASE}/xp/${SOURCE_ID}`,
+    title: "XP Sampled Spectrum (BP/RP)",
+    yLabel: "Flux",
   });
 }
 
 // ---------------------------------------------------------------------------
-// XP Sampled Spectrum
+// Time series — generic renderer for the payload described in
+// releases/base.py (Release.get_timeseries): {kind, n_points, panels: [...]}
 // ---------------------------------------------------------------------------
 
-async function loadXP() {
-  const section = document.getElementById("xp-section");
-  const container = document.getElementById("xp-plot");
+const SERIES_COLORS = {
+  G: "#6ea8fe",
+  BP: "#6fd3a0",
+  RP: "#f08c7a",
+};
+const SERIES_FALLBACK = ["#6ea8fe", "#f08c7a", "#6fd3a0", "#c9a0ff", "#ffd866"];
 
-  if (!section || !container) return;
+function seriesTraces(series, si) {
+  const color = SERIES_COLORS[series.name] || SERIES_FALLBACK[si % SERIES_FALLBACK.length];
+  const flagged = series.flagged || null;
+  const pick = (arr, keep) => (arr ? arr.filter((_, i) => keep(i)) : undefined);
+  const isGood = (i) => !flagged || !flagged[i];
+  const isBad = (i) => flagged && flagged[i];
 
-  const data = await apiFetch(`${API_BASE}/xp/${SOURCE_ID}`);
-  if (!data) {
-    section.style.display = "none";
-    return;
+  const good = {
+    x: pick(series.x, isGood),
+    y: pick(series.y, isGood),
+    mode: "markers",
+    type: "scattergl",
+    name: series.name,
+    marker: { color, size: 5 },
+  };
+  if (series.y_err) {
+    good.error_y = {
+      type: "data",
+      array: pick(series.y_err, isGood),
+      color,
+      thickness: 1,
+      width: 0,
+    };
   }
+  const traces = [good];
 
-  container.innerHTML = "";
+  // Flagged points: hidden by default, toggle via the legend
+  if (flagged && flagged.some(Boolean)) {
+    traces.push({
+      x: pick(series.x, isBad),
+      y: pick(series.y, isBad),
+      mode: "markers",
+      type: "scattergl",
+      name: `${series.name} (flagged)`,
+      marker: { color, size: 5, symbol: "x", opacity: 0.6 },
+      visible: "legendonly",
+    });
+  }
+  return traces;
+}
 
-  const spectrum = {
-    x: data.wavelength,
-    y: data.flux,
-    mode: "lines",
-    type: "scatter",
-    line: { color: PLOTLY_ACCENT, width: 1.2 },
-    name: "Flux",
-  };
+function renderTimeseries(block, payload) {
+  const panelsEl = block.querySelector(".timeseries-panels");
+  panelsEl.innerHTML = "";
 
-  // Error band (flux ± error)
-  const upper = data.flux.map((f, i) => f + data.flux_error[i]);
-  const lower = data.flux.map((f, i) => f - data.flux_error[i]);
+  payload.panels.forEach((panel) => {
+    const div = document.createElement("div");
+    div.className = "plot-container";
+    panelsEl.appendChild(div);
 
-  const errorBand = {
-    x: data.wavelength.concat([...data.wavelength].reverse()),
-    y: upper.concat([...lower].reverse()),
-    fill: "toself",
-    fillcolor: "rgba(110, 168, 254, 0.15)",
-    line: { color: "transparent" },
-    type: "scatter",
-    name: "±1σ",
-    hoverinfo: "skip",
-  };
-
-  const layout = baseLayout(
-    "XP Sampled Spectrum (BP/RP)",
-    "Wavelength (nm)",
-    "Flux",
-    {
-      showlegend: true,
-      legend: { x: 0.02, y: 0.98, bgcolor: "rgba(0,0,0,0)" },
-    },
-  );
-
-  Plotly.newPlot(container, [errorBand, spectrum], layout, {
-    responsive: true,
+    const traces = panel.series.flatMap((s, si) => seriesTraces(s, si));
+    const layout = baseLayout(panel.title || "", panel.x_label, panel.y_label, {
+      showlegend: panel.series.length > 1 || traces.length > 1,
+      legend: { orientation: "h", x: 0, y: 1.12, bgcolor: "rgba(0,0,0,0)" },
+    });
+    if (panel.invert_y) layout.yaxis.autorange = "reversed";
+    Plotly.newPlot(div, traces, layout, { responsive: true });
   });
+
+  if (payload.note) {
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = payload.note;
+    panelsEl.appendChild(p);
+  }
+}
+
+async function loadTimeseries() {
+  const card = document.getElementById("section-timeseries");
+  if (!card) return;
+
+  const blocks = [...card.querySelectorAll(".timeseries-block")];
+  const results = await Promise.all(
+    blocks.map(async (block) => {
+      const payload = await apiFetch(`${API_BASE}/timeseries/${block.dataset.kind}/${SOURCE_ID}`);
+      if (!payload || !payload.panels || !payload.panels.length) {
+        block.style.display = "none";
+        return false;
+      }
+      renderTimeseries(block, payload);
+      return true;
+    }),
+  );
+  // Hide the whole card if the source has no time series of any kind
+  if (!results.some(Boolean)) card.style.display = "none";
 }
 
 // ---------------------------------------------------------------------------
 // Galactic Kinematics
 // ---------------------------------------------------------------------------
-
-// Cache density data so it's fetched only once across page loads
-let _toomreDensity = null;
-let _sausageDensity = null;
 
 async function fetchDensity(url) {
   try {
@@ -335,11 +382,9 @@ async function loadKinematics() {
   // Fetch kinematics + density data in parallel
   const [gc, toomreDen, sausageDen] = await Promise.all([
     apiFetch(`${API_BASE}/kinematics/${SOURCE_ID}`),
-    _toomreDensity || fetchDensity("/static/toomre_density.json"),
-    _sausageDensity || fetchDensity("/static/sausage_density.json"),
+    fetchDensity(`/static/${RELEASE}/toomre_density.json`),
+    fetchDensity(`/static/${RELEASE}/sausage_density.json`),
   ]);
-  _toomreDensity = toomreDen;
-  _sausageDensity = sausageDen;
 
   if (!gc) {
     loadingEl.textContent = "Kinematics data not available.";
@@ -697,8 +742,9 @@ function initAladin() {
       aladin.on("objectClicked", function (object) {
         if (!object || !object.data) return;
         var sid = object.data.Source || object.data.source_id;
-        if (sid && String(sid) !== SOURCE_ID) {
-          window.open(`${URL_BASE}/?source_id=${sid}`, "_blank");
+        // The overlay is the DR3 catalog, so clicks open the DR3 page
+        if (sid && DR3_URL_BASE && !(RELEASE === "dr3" && String(sid) === SOURCE_ID)) {
+          window.open(`${DR3_URL_BASE}/?source_id=${sid}`, "_blank");
         }
       });
     })
@@ -712,9 +758,11 @@ function initAladin() {
 // ---------------------------------------------------------------------------
 
 document.addEventListener("DOMContentLoaded", () => {
+  const has = (cap) => CAPABILITIES.includes(cap);
   loadCMD();
-  loadRVS();
-  loadXP();
+  if (has("rvs")) loadRVS();
+  if (has("xp")) loadXP();
+  loadTimeseries();
   loadKinematics();
   loadOrbit();
   loadSimbadNames();
