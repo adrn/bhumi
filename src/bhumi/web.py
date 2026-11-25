@@ -18,6 +18,7 @@ from bhumi import notebook, science
 from bhumi.releases.base import (
     CAP_NOTEBOOK,
     CAP_RVS,
+    CAP_RVS_PARAMS,
     CAP_XP,
     RANDOM_KINDS,
     TIMESERIES_KINDS,
@@ -118,6 +119,11 @@ def make_release_router(
         enriched = science.compute_derived_quantities(source)
         vac = _safe("VAC", sid, release.get_vac, sid) or {}
         astro_params = _safe("Astrophysical params", sid, release.get_astro_params, sid)
+        rvs_params = (
+            _safe("GSP-Spec", sid, release.get_rvs_params, sid)
+            if release.has(CAP_RVS_PARAMS)
+            else None
+        )
         variability = _safe("Variability", sid, release.get_variability, sid)
         nss_orbit = _safe("NSS orbit", sid, release.get_nss_orbit, sid)
         crossmatch = _safe("Cross-match", sid, release.get_crossmatch, sid)
@@ -146,6 +152,7 @@ def make_release_router(
                 "zhang": vac.get("zhang"),
                 "vac_dr3_source_id": vac.get("dr3_source_id"),
                 "astro_params": astro_params,
+                "rvs_params": rvs_params,
                 "variability": variability,
                 "nss_orbit": nss_orbit,
                 "crossmatch": crossmatch,

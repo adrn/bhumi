@@ -36,9 +36,8 @@ GAIA_SOURCE_DIR = Settings.from_env().dr3_root / "GaiaSource"
 
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "src" / "bhumi" / "static" / "dr3"
 
-# Galactocentric frame (must match science.py)
-coord.galactocentric_frame_defaults.set("v4.0")
-GALCEN_FRAME = coord.Galactocentric(galcen_distance=8.275 * u.kpc)
+# Galactocentric frame shared with the web app
+from bhumi.science import GALCEN_FRAME  # noqa: E402
 
 # Histogram bin definitions (must match app.js axis ranges)
 # Toomre: -v_phi on x, sqrt(v_R^2 + v_z^2) on y

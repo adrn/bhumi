@@ -325,16 +325,72 @@ async function loadTimeseries() {
   const results = await Promise.all(
     blocks.map(async (block) => {
       const payload = await apiFetch(`${API_BASE}/timeseries/${block.dataset.kind}/${SOURCE_ID}`);
-      if (!payload || !payload.panels || !payload.panels.length) {
+      const hasPanels = payload && payload.panels && payload.panels.length;
+      if (!hasPanels && !(payload && payload.note)) {
         block.style.display = "none";
         return false;
       }
+      // A payload with only a note (e.g. transits without valid RVs) is
+      // still shown, so the absence of data is explained.
       renderTimeseries(block, payload);
       return true;
     }),
   );
   // Hide the whole card if the source has no time series of any kind
   if (!results.some(Boolean)) card.style.display = "none";
+}
+
+// ---------------------------------------------------------------------------
+// Chemical abundance pattern (GSP-Spec), embedded in the page as JSON
+// ---------------------------------------------------------------------------
+
+function renderAbundances() {
+  const dataEl = document.getElementById("abundance-data");
+  const container = document.getElementById("abundance-plot");
+  if (!dataEl || !container) return;
+  const rows = JSON.parse(dataEl.textContent);
+  if (!rows.length) return;
+
+  const measured = rows.filter((r) => r.value !== null);
+  const limits = rows.filter((r) => r.value === null && r.upper_limit !== null);
+  const errPlus = measured.map((r) => (r.upper !== null ? r.upper - r.value : 0));
+  const errMinus = measured.map((r) => (r.lower !== null ? r.value - r.lower : 0));
+
+  const traces = [
+    {
+      x: measured.map((r) => r.label),
+      y: measured.map((r) => r.value),
+      error_y: { type: "data", symmetric: false, array: errPlus, arrayminus: errMinus, color: PLOTLY_ACCENT, width: 0 },
+      mode: "markers",
+      type: "scatter",
+      marker: { color: PLOTLY_ACCENT, size: 8 },
+      name: "Measured",
+      hovertemplate: "%{x} = %{y:.2f}<extra></extra>",
+    },
+  ];
+  if (limits.length) {
+    traces.push({
+      x: limits.map((r) => r.label),
+      y: limits.map((r) => r.upper_limit),
+      mode: "markers",
+      type: "scatter",
+      marker: { color: PLOTLY_DIM, size: 9, symbol: "triangle-down-open" },
+      name: "Upper limit",
+      hovertemplate: "%{x} < %{y:.2f}<extra></extra>",
+    });
+  }
+
+  const layout = baseLayout("Abundance pattern", "", "Abundance (dex)", {
+    showlegend: limits.length > 0,
+    legend: { orientation: "h", x: 0, y: 1.12, bgcolor: "rgba(0,0,0,0)" },
+    shapes: [
+      { type: "line", xref: "paper", x0: 0, x1: 1, y0: 0, y1: 0, line: { color: PLOTLY_DIM, width: 1, dash: "dot" } },
+    ],
+  });
+  layout.xaxis.categoryorder = "array";
+  layout.xaxis.categoryarray = rows.map((r) => r.label);
+  container.innerHTML = "";
+  Plotly.newPlot(container, traces, layout, { responsive: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -418,8 +474,9 @@ async function loadKinematics() {
   const vPerp = Math.sqrt(vR * vR + vZ * vZ);
 
   // Reference circles of constant |v - v_LSR|
-  // In this frame, -v_phi for prograde disk stars is ~232 km/s
-  const negVPhiLSR = 232;
+  // LSR: solar v_y (251 km/s, see science.GALCEN_V_SUN_KMS) minus the
+  // Sun's peculiar V (~12 km/s) → -v_phi ≈ 239 km/s
+  const negVPhiLSR = 239;
   const circleAngles = [];
   for (let a = 0; a <= 360; a += 2) circleAngles.push((a * Math.PI) / 180);
   const refCircles = [50, 100, 150].map((radius) => ({
@@ -763,6 +820,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (has("rvs")) loadRVS();
   if (has("xp")) loadXP();
   loadTimeseries();
+  renderAbundances();
   loadKinematics();
   loadOrbit();
   loadSimbadNames();

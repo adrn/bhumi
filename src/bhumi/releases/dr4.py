@@ -1,0 +1,667 @@
+"""Gaia DR4 backend: region-partitioned parquet tables (the bulk-download mirror).
+
+Layout under the DR4 root (default ``/mnt/ceph/users/gaia/dr4``); see
+``bhumi.storage.parquet_table`` for how a source is located in a table.
+
+Conventions verified against the data (2026-11):
+
+* Epoch times (``g_obs_time``, ``obs_time_rv``, EpochAstrometry
+  ``obs_time_tcb`` / 86400e9) are days since J2010.0 = JD 2455197.5 (TCB),
+  the same zero-point as DR3.
+* RVS mean spectra are sampled on 846–870 nm in 0.025 nm steps (961 values);
+  ``flux`` is defined at every grid point.
+* EpochAstrometry AL abscissae (``centroid_pos_al``, mas) are relative to the
+  reference point (ra0, dec0) = catalog position at ``ref_epoch``; the catalog
+  solution predicts ``w = parallax * parallax_factor_al
+  + (pmra * sin(psi) + pmdec * cos(psi)) * (t - ref_epoch)`` with ``psi`` the
+  scan position angle. (A free least-squares fit of this model reproduces the
+  catalog parallax and proper motions.)
+* Dr3Neighbourhood ``angular_distance`` is in mas.
+"""
+
+from __future__ import annotations
+
+import logging
+from functools import cached_property
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from markupsafe import Markup
+
+from bhumi import gspspec, science
+from bhumi.releases.base import (
+    CAP_ASTRO_PARAMS,
+    CAP_CROSSMATCH,
+    CAP_EPOCH_ASTROM,
+    CAP_EPOCH_PHOT,
+    CAP_EPOCH_RV,
+    CAP_NSS,
+    CAP_RVS,
+    CAP_RVS_PARAMS,
+    CAP_VAC,
+    CAP_VARI,
+    Release,
+    cached_by_source,
+    format_crossmatch,
+    to_python,
+)
+from bhumi.storage.parquet_table import ParquetTable
+from bhumi.vac import ValueAddedCatalogs
+
+logger = logging.getLogger(__name__)
+
+# Table name → path relative to the DR4 root
+TABLES = {
+    "GaiaSource": "GaiaSource",
+    "GaiaSourceWithRv": "GaiaSourceWithRv",
+    "RvsMeanSpectrum": "Spectroscopy/RvsMeanSpectrum",
+    "EpochPhotometry": "Photometry/EpochPhotometry",
+    "EpochAstrometry": "Astrometry/EpochAstrometry",
+    "RvsEpochParametersSingle": "Spectroscopy/RvsEpochParametersSingle",
+    "RvsEpochParametersDouble": "Spectroscopy/RvsEpochParametersDouble",
+    "ApRvs": "Astrophysical_parameters/ApRvs",
+    "ApChem": "Astrophysical_parameters/ApChem",
+    "VariClassifierResult": "Variability/VariClassifierResult",
+    "NssTwoBodyOrbit": "Non-single_stars/NssTwoBodyOrbit",
+    "Dr3Neighbourhood": "Cross_match/Dr3Neighbourhood",
+}
+
+# GaiaSource columns → normalized record (see releases/base.py) + DR4 extras
+SOURCE_COLUMNS = [
+    "source_id",
+    "ra",
+    "dec",
+    "l",
+    "b",
+    "parallax",
+    "parallax_error",
+    "parallax_over_error",
+    "pmra",
+    "pmra_error",
+    "pmdec",
+    "pmdec_error",
+    "radial_velocity",
+    "radial_velocity_error",
+    "phot_g_mean_mag",
+    "phot_bp_mean_mag",
+    "phot_rp_mean_mag",
+    "ruwe",
+    # DR4-specific extras
+    "ref_epoch",
+    "astrometry_origin",
+    "unreliable_astrometry",
+    "tentative_parallax_bias",
+    "grvs_mag",
+    "rvs_spec_sig_to_noise",
+    "phot_variable_flag",
+    "phot_variable_best_class",
+    # pipeline astrophysical parameters
+    "ap_origin",
+    "teff",
+    "logg",
+    "mh",
+    "ag",
+    "ebpminrp",
+    "distance_gspphot",
+]
+
+RVS_WAVELENGTH_NM = np.linspace(846.0, 870.0, 961)
+
+# Days from J2010.0 (the epoch-time zero-point) to the DR4 reference epoch
+DAYS_J2010_TO_J2017_5 = 7.5 * 365.25
+TIME_LABEL = "BJD(TCB) − 2455197.5 (days)"
+NS_PER_DAY = 86400e9
+MAG_ERR_FACTOR = 2.5 / np.log(10)  # σ_mag ≈ 1.0857 / (flux / σ_flux)
+
+MAX_TIMESERIES_POINTS = 5000
+
+
+def _round_list(values, ndigits: int) -> list[float | None]:
+    out = []
+    for v in values:
+        out.append(
+            None if v is None or not np.isfinite(v) else round(float(v), ndigits)
+        )
+    return out
+
+
+class DR4Release(Release):
+    """Gaia DR4 from the local region-partitioned parquet mirror."""
+
+    name = "dr4"
+    label = "Gaia DR4"
+    capabilities = frozenset(
+        {
+            CAP_RVS,
+            CAP_RVS_PARAMS,
+            CAP_ASTRO_PARAMS,
+            CAP_VARI,
+            CAP_NSS,
+            CAP_VAC,
+            CAP_CROSSMATCH,
+            CAP_EPOCH_PHOT,
+            CAP_EPOCH_RV,
+            CAP_EPOCH_ASTROM,
+        }
+    )
+
+    def __init__(self, root: Path, vac: ValueAddedCatalogs | None = None) -> None:
+        super().__init__(vac=vac)
+        self.root = Path(root)
+
+    @cached_property
+    def tables(self) -> dict[str, ParquetTable]:
+        return {k: ParquetTable(self.root / rel) for k, rel in TABLES.items()}
+
+    def table(self, name: str) -> ParquetTable:
+        return self.tables[name]
+
+    def warm_up(self) -> None:
+        super().warm_up()
+        for t in self.tables.values():
+            if t.available:
+                t.regions  # parses the manifest
+
+    def _read_one(
+        self, table: str, source_id: int, columns: list[str] | None
+    ) -> dict | None:
+        t = self.table(table)
+        if not t.available:
+            return None
+        try:
+            return t.read_one(source_id, columns)
+        except Exception as e:
+            logger.error("%s lookup failed for %d: %s", table, source_id, e)
+            return None
+
+    def _read(self, table: str, source_id: int, columns: list[str]):
+        t = self.table(table)
+        if not t.available:
+            return None
+        try:
+            return t.read(source_id, columns)
+        except Exception as e:
+            logger.error("%s lookup failed for %d: %s", table, source_id, e)
+            return None
+
+    # -- core ---------------------------------------------------------------
+
+    @cached_by_source()
+    def get_source(self, source_id: int) -> dict[str, Any] | None:
+        row = self._read_one("GaiaSource", source_id, SOURCE_COLUMNS)
+        if row is None:
+            return None
+        src = {k: to_python(v) for k, v in row.items()}
+        # Availability hints: unknown without reading the product tables, so
+        # leave RVS as None ("try"); DR4 XP sampled spectra are not served.
+        src["has_rvs"] = None
+        src["has_xp_continuous"] = False
+        return src
+
+    def get_cmd_neighbors(self, source_id: int) -> dict[str, Any] | None:
+        """CMD of the stars in the same GaiaSource row group (a patch of sky)."""
+        cols = [
+            "parallax",
+            "parallax_over_error",
+            "phot_g_mean_mag",
+            "phot_bp_mean_mag",
+            "phot_rp_mean_mag",
+        ]
+        try:
+            res = self.table("GaiaSource").read_neighborhood(source_id, cols)
+        except Exception as e:
+            logger.error("CMD read failed for %d: %s", source_id, e)
+            return None
+        if res is None:
+            return None
+        tbl, _ = res
+
+        def arr(c):
+            return tbl[c].to_numpy(zero_copy_only=False).astype(float)
+
+        return science.cmd_from_arrays(
+            source_id,
+            tbl["source_id"].to_numpy(),
+            arr("parallax"),
+            arr("phot_g_mean_mag"),
+            arr("phot_bp_mean_mag"),
+            arr("phot_rp_mean_mag"),
+            parallax_snr=arr("parallax_over_error"),
+        )
+
+    def random_source_id(self, kind: str = "any", max_attempts: int = 20) -> int | None:
+        if kind == "orbit":
+            # Stars with an RV, until one passes the parallax S/N cut
+            for _ in range(max_attempts):
+                sid = self._random_from("GaiaSourceWithRv")
+                src = self.get_source(sid) if sid is not None else None
+                if src and science.compute_derived_quantities(src)["has_6d"]:
+                    return sid
+            return None
+        table = {
+            "any": "GaiaSource",
+            "spectra": "RvsMeanSpectrum",
+            "orbit": "GaiaSourceWithRv",
+        }.get(kind, "GaiaSource")
+        return self._random_from(table)
+
+    def _random_from(self, table: str) -> int | None:
+        try:
+            return self.table(table).random_source_id()
+        except Exception as e:
+            logger.error("Random pick from %s failed: %s", table, e)
+            return None
+
+    # -- spectra ------------------------------------------------------------
+
+    def get_rvs_spectrum(
+        self, source_id: int, source: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        row = self._read_one("RvsMeanSpectrum", source_id, ["flux", "flux_error"])
+        if row is None or not row.get("flux"):
+            return None
+        flux, err = row["flux"], row["flux_error"]
+        if len(flux) != len(RVS_WAVELENGTH_NM):
+            logger.warning(
+                "Unexpected RVS spectrum length %d for %d", len(flux), source_id
+            )
+            return None
+        return {
+            "wavelength": RVS_WAVELENGTH_NM.round(3).tolist(),
+            "flux": _round_list(flux, 5),
+            "flux_error": _round_list(err, 5),
+        }
+
+    # -- parameters, variability, multiplicity ------------------------------
+
+    def get_astro_params(self, source_id: int) -> dict[str, Any] | None:
+        """Pipeline parameters from GaiaSource, as generic display rows."""
+        src = self.get_source(source_id)
+        if src is None:
+            return None
+        # Labels are trusted markup; the module name in ap_origin is data, so
+        # it is escaped by Markup.format.
+        origin = src.get("ap_origin")
+        via = Markup(" ({})").format(origin) if origin else Markup("")
+        spec = [
+            (Markup("T<sub>eff</sub>") + via, "teff", "%.0f", "K"),
+            (Markup("log g") + via, "logg", "%.3f", "dex"),
+            (Markup("[M/H]") + via, "mh", "%.3f", "dex"),
+            (Markup("A<sub>G</sub>"), "ag", "%.3f", "mag"),
+            (Markup("E(BP−RP)"), "ebpminrp", "%.3f", "mag"),
+            (Markup("Distance (GSP-Phot)"), "distance_gspphot", "%.1f", "pc"),
+        ]
+        rows = [
+            {"label": label, "value": fmt % src[key], "unit": unit}
+            for label, key, fmt, unit in spec
+            if src.get(key) is not None
+        ]
+        return {"rows": rows} if rows else None
+
+    def get_rvs_params(self, source_id: int) -> dict[str, Any] | None:
+        """GSP-Spec parameters (ApRvs) and abundances (ApChem)."""
+        values: dict[str, Any] = {}
+        for table in ("ApRvs", "ApChem"):
+            row = self._read_one(table, source_id, None)
+            if row:
+                values.update({k: to_python(v) for k, v in row.items()})
+        return gspspec.build_rvs_params(values) if values else None
+
+    def get_variability(self, source_id: int) -> dict[str, Any] | None:
+        tbl = self._read(
+            "VariClassifierResult",
+            source_id,
+            [
+                "classifier_name",
+                "classifier_best_class_name",
+                "classifier_best_class_prob",
+            ],
+        )
+        if tbl is None:
+            return None
+        rows = tbl.to_pylist()
+        best = max(rows, key=lambda r: r["classifier_best_class_prob"] or 0.0)
+        prob = to_python(best["classifier_best_class_prob"])
+        return {
+            "best_class_name": best["classifier_best_class_name"],
+            "best_class_description": (
+                f"classifier: {best['classifier_name']}"
+                if best.get("classifier_name")
+                else None
+            ),
+            "best_class_score": round(prob, 4) if prob is not None else None,
+        }
+
+    def get_nss_orbit(self, source_id: int) -> dict[str, Any] | None:
+        tbl = self._read(
+            "NssTwoBodyOrbit",
+            source_id,
+            [
+                "solution_type",
+                "period",
+                "eccentricity",
+                "semi_amplitude_primary",
+                "significance",
+            ],
+        )
+        if tbl is None:
+            return None
+        rows = tbl.to_pylist()
+        best = max(rows, key=lambda r: r["significance"] or 0.0)
+        out: dict[str, Any] = {"nss_solution_type": best["solution_type"]}
+        for col in ("period", "eccentricity", "semi_amplitude_primary"):
+            val = to_python(best[col])
+            out[col] = round(val, 4) if val is not None else None
+        if len(rows) > 1:
+            out["n_solutions"] = len(rows)
+        return out
+
+    # -- cross-match & value-added catalogs ---------------------------------
+
+    @cached_by_source()
+    def get_crossmatch(self, source_id: int) -> dict[str, Any] | None:
+        tbl = self._read(
+            "Dr3Neighbourhood",
+            source_id,
+            [
+                "dr3_source_id",
+                "angular_distance",
+                "magnitude_difference",
+                "probable_match",
+            ],
+        )
+        if tbl is None:
+            return None
+        matches = [
+            {
+                "source_id": int(r["dr3_source_id"]),
+                "angular_distance_mas": to_python(r["angular_distance"]),
+                "magnitude_difference": to_python(r["magnitude_difference"]),
+                "probable_match": bool(r["probable_match"]),
+            }
+            for r in tbl.to_pylist()
+        ]
+        return format_crossmatch("dr3", matches)
+
+    def dr3_source_id_for(self, source_id: int) -> int | None:
+        xm = self.get_crossmatch(source_id)
+        best = xm and xm["best"]
+        return best["source_id"] if best and best["probable_match"] else None
+
+    # -- time series --------------------------------------------------------
+
+    def get_timeseries(self, kind: str, source_id: int) -> dict[str, Any] | None:
+        fn = {
+            CAP_EPOCH_PHOT: self._epoch_photometry,
+            CAP_EPOCH_RV: self._epoch_rv,
+            CAP_EPOCH_ASTROM: self._epoch_astrometry,
+        }.get(kind)
+        if fn is None:
+            return None
+        try:
+            return fn(source_id)
+        except Exception:
+            logger.exception("%s time series failed for %d", kind, source_id)
+            return None
+
+    def _epoch_photometry(self, source_id: int) -> dict[str, Any] | None:
+        bands = ("g", "bp", "rp")
+        cols = [
+            f"{b}_{c}" for b in bands for c in ("obs_time", "mag", "flux_over_error")
+        ]
+        tbl = self._read("EpochPhotometry", source_id, cols)
+        if tbl is None:
+            return None
+        d = tbl.to_pydict()
+        series = []
+        for b in bands:
+            t = np.array(d[f"{b}_obs_time"], dtype=float)
+            m = np.array(d[f"{b}_mag"], dtype=float)
+            foe = np.array(d[f"{b}_flux_over_error"], dtype=float)
+            ok = np.isfinite(t) & np.isfinite(m)
+            if not ok.any():
+                continue
+            err = np.where(foe[ok] > 0, MAG_ERR_FACTOR / foe[ok], np.nan)
+            series.append(
+                {
+                    "name": b.upper(),
+                    "x": _round_list(t[ok], 5),
+                    "y": _round_list(m[ok], 4),
+                    "y_err": _round_list(err, 4),
+                    "flagged": None,
+                }
+            )
+        if not series:
+            return None
+        return {
+            "kind": CAP_EPOCH_PHOT,
+            "n_points": sum(len(s["x"]) for s in series),
+            "panels": [
+                {
+                    "title": "Light curve",
+                    "x_label": TIME_LABEL,
+                    "y_label": "Magnitude",
+                    "invert_y": True,
+                    "series": series,
+                }
+            ],
+        }
+
+    def _epoch_rv(self, source_id: int) -> dict[str, Any] | None:
+        """Epoch RVs: single-lined (RV) and double-lined (primary/secondary)."""
+        series: list[dict[str, Any]] = []
+        n_transits = 0
+
+        single = self._read(
+            "RvsEpochParametersSingle",
+            source_id,
+            [
+                "obs_time_rv",
+                "radial_velocity",
+                "radial_velocity_error",
+                "rv_validity_flag",
+                "outlier_status",
+            ],
+        )
+        if single is not None:
+            d = single.to_pydict()
+            n_transits += single.num_rows
+            bad = [
+                not v or (o or 0) != 0
+                for v, o in zip(d["rv_validity_flag"], d["outlier_status"])
+            ]
+            series += _rv_series("RV", d["obs_time_rv"], d["radial_velocity"],
+                                 d["radial_velocity_error"], bad)  # fmt: skip
+
+        double = self._read(
+            "RvsEpochParametersDouble",
+            source_id,
+            [
+                "obs_time_rv",
+                "radial_velocity_primary", "radial_velocity_primary_error", "rv_validity_flag_primary",
+                "radial_velocity_secondary", "radial_velocity_secondary_error", "rv_validity_flag_secondary",
+            ],
+        )  # fmt: skip
+        if double is not None:
+            d = double.to_pydict()
+            n_transits = max(n_transits, double.num_rows)
+            for comp in ("primary", "secondary"):
+                series += _rv_series(
+                    comp.capitalize(),
+                    d["obs_time_rv"],
+                    d[f"radial_velocity_{comp}"],
+                    d[f"radial_velocity_{comp}_error"],
+                    [not v for v in d[f"rv_validity_flag_{comp}"]],
+                )
+
+        if not n_transits:
+            return None
+        if not series:
+            # Transits exist but none yields an RV (typically faint stars):
+            # say so instead of silently hiding the plot.
+            return {
+                "kind": CAP_EPOCH_RV,
+                "n_points": 0,
+                "panels": [],
+                "note": f"{n_transits} RVS transit(s), none with a valid radial velocity.",
+            }
+        return {
+            "kind": CAP_EPOCH_RV,
+            "n_points": sum(len(s["x"]) for s in series),
+            "panels": [
+                {
+                    "title": "Epoch radial velocities",
+                    "x_label": TIME_LABEL,
+                    "y_label": "Radial velocity (km/s)",
+                    "invert_y": False,
+                    "series": series,
+                }
+            ],
+            "note": "Flagged (hidden by default): invalid RV or nonzero outlier status.",
+        }
+
+    def _epoch_astrometry(self, source_id: int) -> dict[str, Any] | None:
+        src = self.get_source(source_id)
+        if src is None:
+            return None
+        tbl = self._read(
+            "EpochAstrometry",
+            source_id,
+            [
+                "obs_time_tcb",
+                "obs_time_bary_corr",
+                "scan_pos_angle",
+                "parallax_factor_al",
+                "centroid_pos_al",
+                "centroid_pos_error_al",
+                "used_by_agis_al",
+            ],
+        )
+        if tbl is None:
+            return None
+        res = al_residuals(tbl.to_pydict(), src)
+        if res is None:
+            return None
+        t_bary, psi, resid, err, used = res
+
+        # Keep payloads bounded for very well-observed sources
+        if len(resid) > MAX_TIMESERIES_POINTS:
+            keep = np.sort(
+                np.random.default_rng(source_id).choice(
+                    len(resid), MAX_TIMESERIES_POINTS, replace=False
+                )
+            )
+            t_bary, psi, resid, err, used = (
+                a[keep] for a in (t_bary, psi, resid, err, used)
+            )
+
+        def series(x):
+            return [
+                {
+                    "name": "AL residual",
+                    "x": _round_list(x, 5),
+                    "y": _round_list(resid, 4),
+                    "y_err": _round_list(err, 4),
+                    "flagged": (~used).tolist(),
+                }
+            ]
+
+        terms = (
+            "parallax and proper motion"
+            if src.get("parallax") is not None
+            else "proper motion"
+        )
+        return {
+            "kind": CAP_EPOCH_ASTROM,
+            "n_points": len(resid),
+            "panels": [
+                {
+                    "title": "Along-scan residuals vs time",
+                    "x_label": TIME_LABEL,
+                    "y_label": "AL residual (mas)",
+                    "invert_y": False,
+                    "series": series(t_bary),
+                },
+                {
+                    "title": "Along-scan residuals vs scan angle",
+                    "x_label": "Scan position angle (deg)",
+                    "y_label": "AL residual (mas)",
+                    "invert_y": False,
+                    "series": series(psi),
+                },
+            ],
+            "note": (
+                f"Per-CCD along-scan abscissae minus the catalog {terms} model. "
+                "Flagged (hidden by default): CCD transits not used by AGIS."
+            ),
+        }
+
+
+def al_residuals(
+    d: dict[str, list], src: dict[str, Any]
+) -> tuple[np.ndarray, ...] | None:
+    """Per-CCD along-scan residuals from the catalog astrometric solution.
+
+    Args:
+        d: EpochAstrometry columns as lists (one entry per transit; the
+            per-CCD columns are lists of lists).
+        src: Normalized source record with parallax, pmra, pmdec (any may be
+            None, in which case that term is omitted).
+
+    Returns:
+        (barycentric time [days since J2010], scan angle [deg], residual [mas],
+        error [mas], used_by_agis [bool]) flat per-CCD arrays, or None.
+    """
+    t, tb, psi, w, err, used, f_al = [], [], [], [], [], [], []
+    for i in range(len(d["centroid_pos_al"])):
+        n = len(d["centroid_pos_al"][i] or [])
+        bary = d["obs_time_bary_corr"][i] or 0.0
+        for k in range(n):
+            ti = d["obs_time_tcb"][i][k]
+            wi = d["centroid_pos_al"][i][k]
+            if ti is None or wi is None:
+                continue
+            t.append(ti / NS_PER_DAY)
+            tb.append((ti + bary) / NS_PER_DAY)
+            psi.append(d["scan_pos_angle"][i][k])
+            w.append(wi)
+            err.append(d["centroid_pos_error_al"][i][k])
+            used.append(bool(d["used_by_agis_al"][i][k]))
+            f_al.append(d["parallax_factor_al"][i])
+    if not w:
+        return None
+
+    t, tb, psi, w, err, f_al = (
+        np.array(a, dtype=float) for a in (t, tb, psi, w, err, f_al)
+    )
+    used = np.array(used, dtype=bool)
+    psi_rad = np.deg2rad(psi)
+    ref_days = (src.get("ref_epoch") or 2017.5) - 2010.0
+    dt_yr = (t - ref_days * 365.25) / 365.25
+
+    model = np.zeros_like(w)
+    if src.get("parallax") is not None:
+        model += src["parallax"] * np.nan_to_num(f_al)
+    if src.get("pmra") is not None and src.get("pmdec") is not None:
+        model += (
+            src["pmra"] * np.sin(psi_rad) + src["pmdec"] * np.cos(psi_rad)
+        ) * dt_yr
+    return tb, psi, w - model, err, used
+
+
+def _rv_series(name: str, t, rv, err, flagged) -> list[dict[str, Any]]:
+    """One RV series (empty list if no finite RVs)."""
+    t, rv, err = (np.array(a, dtype=float) for a in (t, rv, err))
+    ok = np.isfinite(t) & np.isfinite(rv)
+    if not ok.any():
+        return []
+    return [
+        {
+            "name": name,
+            "x": _round_list(t[ok], 5),
+            "y": _round_list(rv[ok], 3),
+            "y_err": _round_list(err[ok], 3),
+            "flagged": np.asarray(flagged, dtype=bool)[ok].tolist(),
+        }
+    ]

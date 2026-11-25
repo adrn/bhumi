@@ -99,3 +99,14 @@ def test_warm_up_builds_indexes(dr3_root, vac_paths):
     rel.warm_up()
     assert "_source_index" in rel.__dict__ and "_nss_index" in rel.__dict__
     assert rel.vac._andrae._file is not None
+
+
+def test_rvs_params(dr3, dr3_ids):
+    gsp = dr3.get_rvs_params(int(dr3_ids[0]))  # first source of a chunk
+    assert gsp["parameters"][0]["value"] == "4800"
+    assert gsp["parameters"][0]["lower"] == "4750"
+    assert not gsp["parameters"][0]["calibrated"]  # DR3 has no calibrated columns
+    (mg,) = gsp["abundances"]
+    assert mg["label"] == "[Mg/Fe]" and mg["value"] == pytest.approx(0.25)
+    assert mg["nlines"] == 3 and gsp["flame"] == []
+    assert dr3.get_rvs_params(int(dr3_ids[1])) is None  # no GSP-Spec solution

@@ -21,18 +21,25 @@ from typing import Any
 import h5py
 import numpy as np
 
+from bhumi import gspspec
+from bhumi import science
 from bhumi.science import cmd_from_arrays
 from bhumi.releases.base import (
     CAP_ASTRO_PARAMS,
+    CAP_CROSSMATCH,
     CAP_NOTEBOOK,
     CAP_NSS,
     CAP_RVS,
+    CAP_RVS_PARAMS,
     CAP_VAC,
     CAP_VARI,
     CAP_XP,
     Release,
+    cached_by_source,
+    format_crossmatch,
     to_python,
 )
+from bhumi.storage.parquet_table import ParquetTable
 from bhumi.storage.hdf5_chunks import FileIndex, find_row, healpix_from_source_id
 from bhumi.vac import ValueAddedCatalogs
 
@@ -124,13 +131,37 @@ class DR3Release(Release):
     name = "dr3"
     label = "Gaia DR3"
     capabilities = frozenset(
-        {CAP_RVS, CAP_XP, CAP_ASTRO_PARAMS, CAP_VARI, CAP_NSS, CAP_VAC, CAP_NOTEBOOK}
+        {
+            CAP_RVS,
+            CAP_RVS_PARAMS,
+            CAP_XP,
+            CAP_ASTRO_PARAMS,
+            CAP_VARI,
+            CAP_NSS,
+            CAP_VAC,
+            CAP_NOTEBOOK,
+        }
     )
 
-    def __init__(self, root: Path, vac: ValueAddedCatalogs | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        vac: ValueAddedCatalogs | None = None,
+        dr4_crossmatch: ParquetTable | None = None,
+    ) -> None:
+        """
+        Args:
+            root: DR3 HDF5 root directory.
+            vac: Value-added catalogs (DR3-keyed).
+            dr4_crossmatch: DR4 ``Dr3Neighbourhood`` table, to link DR3
+                sources forward to DR4 (enables the crossmatch capability).
+        """
         super().__init__(vac=vac)
         self.root = Path(root)
         self._init_lock = threading.Lock()
+        self.dr4_crossmatch = dr4_crossmatch
+        if dr4_crossmatch is not None:
+            self.capabilities = type(self).capabilities | {CAP_CROSSMATCH}
 
     # -- lazily built indexes (thread-safe: built once under a lock) --------
 
@@ -191,6 +222,7 @@ class DR3Release(Release):
 
     # -- core ---------------------------------------------------------------
 
+    @cached_by_source()
     def get_source(self, source_id: int) -> dict[str, Any] | None:
         filepath = self.source_index.file_for_source(source_id)
         if filepath is None:
@@ -219,11 +251,14 @@ class DR3Release(Release):
         with h5py.File(filepath, "r") as f:
             all_ids = f["source_id"][:]
             parallax = f["parallax"][:]
+            plx_snr = f["parallax_over_error"][:]
             g_mag = f["phot_g_mean_mag"][:]
             bp_mag = f["phot_bp_mean_mag"][:]
             rp_mag = f["phot_rp_mean_mag"][:]
 
-        return cmd_from_arrays(source_id, all_ids, parallax, g_mag, bp_mag, rp_mag)
+        return cmd_from_arrays(
+            source_id, all_ids, parallax, g_mag, bp_mag, rp_mag, parallax_snr=plx_snr
+        )
 
     def random_source_id(self, kind: str = "any") -> int | None:
         if kind == "spectra":
@@ -276,7 +311,13 @@ class DR3Release(Release):
 
     # -- parameters, variability, multiplicity ------------------------------
 
-    def get_astro_params(self, source_id: int) -> dict[str, Any] | None:
+    @cached_by_source()
+    def _ap_row(self, source_id: int) -> dict[str, Any] | None:
+        """The AstrophysicalParameters columns we display, read once per source.
+
+        Shared by get_astro_params and get_rvs_params: each column is its own
+        HDF5 dataset, so a cold read costs one chunk per column.
+        """
         filepath = self.ap_index.file_for_source(source_id)
         if filepath is None:
             return None
@@ -285,14 +326,27 @@ class DR3Release(Release):
                 row = find_row(f, source_id)
                 if row is None:
                     return None
-                result: dict[str, Any] = {}
-                for col in AP_FLOAT_COLUMNS:
-                    val = to_python(f[col][row]) if col in f else None
-                    result[col] = round(val, 4) if val is not None else None
-            return result if any(v is not None for v in result.values()) else None
+                cols = [c for c in AP_FLOAT_COLUMNS if c in f]
+                cols += gspspec.needed_columns(f.keys())
+                return {col: to_python(f[col][row]) for col in dict.fromkeys(cols)}
         except Exception as e:
             logger.error("AstrophysicalParameters failed for %d: %s", source_id, e)
             return None
+
+    def get_astro_params(self, source_id: int) -> dict[str, Any] | None:
+        values = self._ap_row(source_id)
+        if values is None:
+            return None
+        result = {}
+        for col in AP_FLOAT_COLUMNS:
+            val = values.get(col)
+            result[col] = round(val, 4) if isinstance(val, float) else val
+        return result if any(v is not None for v in result.values()) else None
+
+    def get_rvs_params(self, source_id: int) -> dict[str, Any] | None:
+        """GSP-Spec parameters and abundances from AstrophysicalParameters."""
+        values = self._ap_row(source_id)
+        return gspspec.build_rvs_params(values) if values else None
 
     def get_variability(self, source_id: int) -> dict[str, Any] | None:
         filepath = self.vari_index.file_for_source(source_id)
@@ -353,6 +407,48 @@ class DR3Release(Release):
     def dr3_source_id_for(self, source_id: int) -> int | None:
         return source_id
 
+    @cached_by_source()
+    def get_crossmatch(self, source_id: int) -> dict[str, Any] | None:
+        """DR4 counterpart(s), from DR4's Dr3Neighbourhood table.
+
+        That table is keyed by DR4 source_id, but the DR3 source_id encodes
+        the same sky position, so the region is computable and only that
+        region's (single) file is scanned for ``dr3_source_id``.
+        """
+        xm = self.dr4_crossmatch
+        if xm is None or not xm.available:
+            return None
+        try:
+            region = xm.regions.region_for_source_id(source_id)
+            if region is None:
+                return None
+            tbl = xm.read_region_where(
+                region,
+                "dr3_source_id",
+                source_id,
+                columns=[
+                    "source_id",
+                    "angular_distance",
+                    "magnitude_difference",
+                    "probable_match",
+                ],
+            )
+        except Exception as e:
+            logger.error("DR4 cross-match failed for %d: %s", source_id, e)
+            return None
+        if tbl is None:
+            return None
+        matches = [
+            {
+                "source_id": int(r["source_id"]),
+                "angular_distance_mas": to_python(r["angular_distance"]),
+                "magnitude_difference": to_python(r["magnitude_difference"]),
+                "probable_match": bool(r["probable_match"]),
+            }
+            for r in tbl.to_pylist()
+        ]
+        return format_crossmatch("dr4", matches)
+
     # -- random selection ---------------------------------------------------
 
     def _random_any(self) -> int | None:
@@ -403,8 +499,7 @@ class DR3Release(Release):
                 source = self.get_source(sid)
                 if (
                     source is not None
-                    and (source.get("parallax") or 0) > 0
-                    and source.get("pmra") is not None
+                    and science.compute_derived_quantities(source)["has_6d"]
                 ):
                     return sid
             except Exception as e:

@@ -11,6 +11,8 @@ from typing import Any
 import nbformat
 import numpy as np
 
+from bhumi.science import GALCEN_DISTANCE_KPC, GALCEN_V_SUN_KMS
+
 _NB_VERSION = 4
 
 
@@ -237,8 +239,12 @@ plt.tight_layout()"""
         cells.append(
             _code(
                 """\
+# Same Galactocentric frame as the Bhumi web page
 coord.galactocentric_frame_defaults.set("v4.0")
-galcen_frame = coord.Galactocentric()
+galcen_frame = coord.Galactocentric(
+    galcen_distance={r0} * u.kpc,
+    galcen_v_sun={vsun} * u.km / u.s,
+)
 
 # Use pyia's skycoord for the coordinate transformation
 c = g.skycoord
@@ -249,7 +255,9 @@ print(f"y  = {galcen.y.to(u.kpc):.4f}")
 print(f"z  = {galcen.z.to(u.kpc):.4f}")
 print(f"v_x = {galcen.v_x.to(u.km / u.s):.2f}")
 print(f"v_y = {galcen.v_y.to(u.km / u.s):.2f}")
-print(f"v_z = {galcen.v_z.to(u.km / u.s):.2f}")"""
+print(f"v_z = {galcen.v_z.to(u.km / u.s):.2f}")""".replace(
+                    "{r0}", str(GALCEN_DISTANCE_KPC)
+                ).replace("{vsun}", str(list(GALCEN_V_SUN_KMS)))
             )
         )
 

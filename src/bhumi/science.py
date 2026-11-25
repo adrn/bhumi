@@ -17,11 +17,21 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-# Galactocentric frame defaults
+# Galactocentric frame, shared by every release, the precomputed velocity
+# density maps (scripts/precompute_toomre_density.py) and the notebooks.
+# Solar position R0 = 8.275 kpc (GRAVITY 2021); solar velocity
+# [8.4, 251.0, 8.4] km/s; z_sun from astropy's v4.0 defaults (20.8 pc).
+GALCEN_DISTANCE_KPC = 8.275
+GALCEN_V_SUN_KMS = (8.4, 251.0, 8.4)
 coord.galactocentric_frame_defaults.set("v4.0")
 GALCEN_FRAME = coord.Galactocentric(
-    galcen_distance=8.275 * u.kpc,  # galcen_v_sun=[8.4, 251.0, 8.4] * u.km / u.s
+    galcen_distance=GALCEN_DISTANCE_KPC * u.kpc,
+    galcen_v_sun=list(GALCEN_V_SUN_KMS) * u.km / u.s,
 )
+
+# Minimum parallax S/N for using 1/parallax as a distance: distances,
+# kinematics, orbits, and CMD background stars all require it.
+PARALLAX_SNR_MIN = 5.0
 
 # Milky Way potential for orbit integration
 MW_POTENTIAL = gp.MilkyWayPotential(version="v2")
@@ -56,8 +66,9 @@ def compute_derived_quantities(source: dict[str, Any]) -> dict[str, Any]:
         else 0.0
     )
 
-    # Distance and distance modulus — only when parallax > 0 and S/N > 5
-    if parallax is not None and parallax > 0 and plx_snr > 5:
+    # Distance and distance modulus — only when parallax > 0 and S/N is high enough
+    good_parallax = parallax is not None and parallax > 0 and plx_snr > PARALLAX_SNR_MIN
+    if good_parallax:
         distance_kpc = 1.0 / parallax  # parallax in mas → d = 1/plx kpc
         distance_pc = distance_kpc * 1000.0
         dist_mod = 5.0 * np.log10(distance_pc / 10.0)
@@ -123,15 +134,19 @@ def compute_derived_quantities(source: dict[str, Any]) -> dict[str, Any]:
     else:
         result["rv_snr"] = None
 
-    # Whether the star has full 6D phase-space information
+    # Whether the star has usable 6D phase-space information: an RV, proper
+    # motions, and a parallax good enough to invert for distance
     result["has_radial_velocity"] = rv is not None
-    result["has_6d"] = (
-        rv is not None
-        and parallax is not None
-        and parallax > 0
-        and pmra is not None
-        and pmdec is not None
-    )
+    has_motion = rv is not None and pmra is not None and pmdec is not None
+    result["has_6d"] = has_motion and good_parallax
+    result["orbit_skipped_reason"] = None
+    if has_motion and not good_parallax:
+        result["orbit_skipped_reason"] = (
+            f"Parallax S/N = {plx_snr:.1f} is below {PARALLAX_SNR_MIN:g}, so 1/parallax "
+            "is not a reliable distance; kinematics and orbit are not computed."
+            if parallax is not None and parallax > 0
+            else "Parallax is missing or non-positive; kinematics and orbit are not computed."
+        )
 
     return result
 
@@ -435,12 +450,15 @@ def cmd_from_arrays(
     g_mag: np.ndarray,
     bp_mag: np.ndarray,
     rp_mag: np.ndarray,
+    parallax_snr: np.ndarray | None = None,
     max_neighbors: int = MAX_CMD_NEIGHBORS,
 ) -> dict[str, Any] | None:
     """Build CMD payload (target + subsampled neighbors) from column arrays.
 
     Shared by all releases: callers supply the columns for the stars near the
-    target (DR3: same HDF5 chunk; DR4: same parquet row group).
+    target (DR3: same HDF5 chunk; DR4: same parquet row group). Background
+    stars need parallax S/N > PARALLAX_SNR_MIN (when ``parallax_snr`` is
+    given); the target only needs a positive parallax.
     """
     valid = (
         np.isfinite(parallax)
@@ -458,6 +476,11 @@ def cmd_from_arrays(
             "source_id=%d has invalid photometry/parallax for CMD", source_id
         )
         return None
+
+    is_target = all_ids == source_id
+    if parallax_snr is not None:
+        with np.errstate(invalid="ignore"):
+            valid &= is_target | (np.nan_to_num(parallax_snr) > PARALLAX_SNR_MIN)
 
     ids = all_ids[valid]
     # M_G = G + 5 log10(parallax_mas) - 10

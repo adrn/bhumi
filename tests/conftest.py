@@ -91,6 +91,21 @@ def dr3_root(tmp_path_factory) -> Path:
             f["source_id"] = ids
             f["teff_gspphot"] = np.full(n, 5000.0, dtype=np.float32)
             f["logg_gspphot"] = np.full(n, np.nan, dtype=np.float32)
+            # GSP-Spec: only the first source of each chunk has a solution
+            gsp = np.full(n, np.nan, dtype=np.float32)
+            gsp[0] = 4800.0
+            f["teff_gspspec"] = gsp
+            f["teff_gspspec_lower"] = gsp - 50
+            f["teff_gspspec_upper"] = gsp + 50
+            f["mgfe_gspspec"] = np.where(np.isnan(gsp), np.nan, 0.25).astype(np.float32)
+            f["mgfe_gspspec_lower"] = np.where(np.isnan(gsp), np.nan, 0.2).astype(
+                np.float32
+            )
+            f["mgfe_gspspec_upper"] = np.where(np.isnan(gsp), np.nan, 0.3).astype(
+                np.float32
+            )
+            f["mgfe_gspspec_nlines"] = np.where(np.isnan(gsp), 0, 3).astype(np.int32)
+            f["flags_gspspec"] = np.array([b"0" * 41] * n)
 
         # Variability: class names stored as an HDF5 enum, like the real files
         enum = h5py.enum_dtype({"AGN": 0, "RR": 21, "GALAXY": 24}, basetype="i1")
@@ -189,3 +204,245 @@ def write_dr4_table(
 
 def dr4_sid(hp8: int, k: int) -> int:
     return (hp8 << 43) + 10 + k
+
+
+# Synthetic DR4 mirror. Sources live in region "000" (HEALPix-8 pixels
+# 0-4095), the same sky as the DR3 fixture, so cross-matches resolve.
+DR4_N = 12
+AL_NOISE_MAS = 0.2
+
+
+@pytest.fixture(scope="session")
+def dr4_root(tmp_path_factory, dr3_ids) -> Path:
+    """A tiny DR4-layout parquet mirror; source ids saved in ``ids.npy``.
+
+    - One source keeps dr3_ids[2]'s id and matches it; another matches
+      dr3_ids[4] (probable) plus a non-probable neighbour dr3_ids[0]; see
+      ``dr4_crossmatch_ids``.
+    - Sources 0-5 have epoch photometry/astrometry; 0-2 have epoch RVs
+      (source 2's are all invalid); even sources have RVS mean spectra.
+    """
+    root = tmp_path_factory.mktemp("dr4")
+    rng = np.random.default_rng(1)
+    hp8 = np.sort(rng.choice(np.arange(0, 4096), DR4_N, replace=False))
+    ids = np.array([dr4_sid(int(h), k) for k, h in enumerate(hp8)], dtype=np.int64)
+    ids[0] = int(dr3_ids[2])  # unchanged id across releases
+    ids = np.sort(ids)
+    n = len(ids)
+    np.save(root / "ids.npy", ids)
+
+    plx = rng.uniform(0.5, 5.0, n)
+    pmra, pmdec = rng.normal(0, 10, n), rng.normal(0, 10, n)
+    rv = rng.normal(0, 30, n)
+    rv[1::2] = np.nan
+    gs = {
+        "source_id": ids,
+        "ra": rng.uniform(0, 360, n), "dec": rng.uniform(-90, 90, n),
+        "l": rng.uniform(0, 360, n), "b": rng.uniform(-90, 90, n),
+        "parallax": plx, "parallax_error": np.full(n, 0.05),
+        "parallax_over_error": (plx / 0.05).astype(np.float32),
+        "pmra": pmra, "pmra_error": np.full(n, 0.05),
+        "pmdec": pmdec, "pmdec_error": np.full(n, 0.05),
+        "radial_velocity": rv.astype(np.float32),
+        "radial_velocity_error": np.full(n, 1.0, dtype=np.float32),
+        "phot_g_mean_mag": rng.uniform(8, 18, n).astype(np.float32),
+        "phot_bp_mean_mag": rng.uniform(8, 19, n).astype(np.float32),
+        "phot_rp_mean_mag": rng.uniform(7, 17, n).astype(np.float32),
+        "ruwe": np.full(n, 1.0, dtype=np.float32),
+        "ref_epoch": np.full(n, 2017.5),
+        "ap_origin": np.array(["<b>Aeneas</b>"] * n),  # markup must be escaped
+        "teff": np.full(n, 5800.0, dtype=np.float32),
+        "logg": np.full(n, 4.4, dtype=np.float32),
+        "mh": np.full(n, np.nan, dtype=np.float32),
+    }  # fmt: skip
+    # Two files over two sectors to exercise the file binary search
+    half = n // 2
+    split = [{k: v[:half] for k, v in gs.items()}, {k: v[half:] for k, v in gs.items()}]
+    write_dr4_table(
+        root / "GaiaSource", {"000": split}, row_group_size=4, files_per_sector=1
+    )
+    has_rv = np.isfinite(rv)
+    write_dr4_table(
+        root / "GaiaSourceWithRv",
+        {"000": [{k: v[has_rv] for k, v in gs.items()}]},
+    )
+
+    import pyarrow as pa
+
+    spec_ids = ids[::2]
+    m = len(spec_ids)
+    write_dr4_table(
+        root / "Spectroscopy" / "RvsMeanSpectrum",
+        {"000": [{
+            "source_id": spec_ids,
+            "flux": pa.array([np.ones(961, dtype=np.float32)] * m, pa.list_(pa.float32())),
+            "flux_error": pa.array([np.full(961, 0.01, dtype=np.float32)] * m, pa.list_(pa.float32())),
+        }]},
+    )  # fmt: skip
+
+    # Epoch photometry: 20 transits for sources 0-5, BP missing on transit 0
+    ep_ids = np.repeat(ids[:6], 20)
+    t = np.tile(np.linspace(1700, 3600, 20), 6)
+    bp = np.full(len(t), 15.5)
+    bp[::20] = np.nan
+    write_dr4_table(
+        root / "Photometry" / "EpochPhotometry",
+        {"000": [{
+            "source_id": ep_ids,
+            "g_obs_time": t, "g_mag": np.full(len(t), 15.0, dtype=np.float32),
+            "g_flux_over_error": np.full(len(t), 100.0, dtype=np.float32),
+            "bp_obs_time": t + 0.0001, "bp_mag": bp.astype(np.float32),
+            "bp_flux_over_error": np.full(len(t), 50.0, dtype=np.float32),
+            "rp_obs_time": t + 0.0002, "rp_mag": np.full(len(t), 14.5, dtype=np.float32),
+            "rp_flux_over_error": np.full(len(t), 50.0, dtype=np.float32),
+        }]},
+        row_group_size=30,  # sources straddle row groups
+    )  # fmt: skip
+
+    # Epoch RVs for sources 0-2; source 2 all invalid; source 0 one outlier
+    rv_ids = np.repeat(ids[:3], 5)
+    valid = np.array([True] * 10 + [False] * 5)
+    outlier = np.zeros(15, dtype=np.int32)
+    outlier[1] = 8
+    rv_vals = np.where(valid, 10.0, np.nan)
+    write_dr4_table(
+        root / "Spectroscopy" / "RvsEpochParametersSingle",
+        {"000": [{
+            "source_id": rv_ids, "obs_time_rv": np.tile(np.linspace(1800, 3500, 5), 3),
+            "radial_velocity": rv_vals.astype(np.float32),
+            "radial_velocity_error": np.full(15, 1.0, dtype=np.float32),
+            "rv_validity_flag": valid, "outlier_status": outlier,
+        }]},
+    )  # fmt: skip
+
+    # Epoch astrometry generated from the catalog model + Gaussian noise
+    rows = {k: [] for k in [
+        "source_id", "obs_time_tcb", "obs_time_bary_corr", "scan_pos_angle",
+        "parallax_factor_al", "centroid_pos_al", "centroid_pos_error_al", "used_by_agis_al",
+    ]}  # fmt: skip
+    for i in range(6):
+        for tr in range(15):
+            t_days = 1700 + 130 * tr
+            psi = rng.uniform(-180, 180)
+            f_al = rng.uniform(-1, 1)
+            dt = (t_days - 7.5 * 365.25) / 365.25
+            s, c = np.sin(np.deg2rad(psi)), np.cos(np.deg2rad(psi))
+            model = plx[i] * f_al + (pmra[i] * s + pmdec[i] * c) * dt
+            w = model + rng.normal(0, AL_NOISE_MAS, 10)
+            w[0] += 50.0  # sky-mapper CCD: off-model, not used by AGIS
+            rows["source_id"].append(ids[i])
+            rows["obs_time_tcb"].append([int(t_days * 86400e9)] * 10)
+            rows["obs_time_bary_corr"].append(1.5e11)
+            rows["scan_pos_angle"].append([psi] * 10)
+            rows["parallax_factor_al"].append(f_al)
+            rows["centroid_pos_al"].append(w.tolist())
+            rows["centroid_pos_error_al"].append([AL_NOISE_MAS] * 10)
+            rows["used_by_agis_al"].append([False] + [True] * 9)
+    write_dr4_table(
+        root / "Astrometry" / "EpochAstrometry", {"000": [rows]}, row_group_size=20
+    )
+
+    write_dr4_table(
+        root / "Variability" / "VariClassifierResult",
+        {"000": [{
+            "source_id": np.array([ids[3], ids[3]]),
+            "classifier_name": ["nTransits:2+", "nTransits:5+"],
+            "classifier_best_class_name": ["RR", "ECL"],
+            "classifier_best_class_prob": np.array([0.4, 0.9], dtype=np.float32),
+        }]},
+    )  # fmt: skip
+    write_dr4_table(
+        root / "Non-single_stars" / "NssTwoBodyOrbit",
+        {"000": [{
+            "source_id": np.array([ids[4], ids[4]]),
+            "solution_type": ["SB1", "Orbital"],
+            "period": np.array([12.0, 400.0]),
+            "eccentricity": np.array([0.1, 0.3]),
+            "semi_amplitude_primary": np.array([8.0, np.nan]),
+            "significance": np.array([5.0, 50.0]),
+        }]},
+    )  # fmt: skip
+    # SB2 epoch RVs for source 3: primary valid, secondary partly invalid
+    write_dr4_table(
+        root / "Spectroscopy" / "RvsEpochParametersDouble",
+        {"000": [{
+            "source_id": np.repeat(ids[3], 4),
+            "obs_time_rv": np.linspace(1800, 3000, 4),
+            "radial_velocity_primary": np.array([20.0, -20.0, 15.0, -15.0], dtype=np.float32),
+            "radial_velocity_primary_error": np.full(4, 2.0, dtype=np.float32),
+            "rv_validity_flag_primary": np.ones(4, dtype=bool),
+            "radial_velocity_secondary": np.array([-30.0, 30.0, np.nan, 25.0], dtype=np.float32),
+            "radial_velocity_secondary_error": np.full(4, 3.0, dtype=np.float32),
+            "rv_validity_flag_secondary": np.array([True, True, False, False]),
+        }]},
+    )  # fmt: skip
+
+    # GSP-Spec for source 0: calibrated + raw parameters, FLAME, abundances
+    write_dr4_table(
+        root / "Astrophysical_parameters" / "ApRvs",
+        {"000": [{
+            "source_id": np.array([ids[0]]),
+            "teff_gspspec": np.array([5000.0], dtype=np.float32),
+            "teff_gspspec_lower": np.array([4950.0], dtype=np.float32),
+            "teff_gspspec_upper": np.array([5050.0], dtype=np.float32),
+            "teff_gspspec_calib": np.array([5100.0], dtype=np.float32),
+            "teff_gspspec_lower_calib": np.array([5040.0], dtype=np.float32),
+            "teff_gspspec_upper_calib": np.array([5160.0], dtype=np.float32),
+            "logg_gspspec": np.array([2.5], dtype=np.float32),
+            "logg_gspspec_calib": np.array([np.nan], dtype=np.float32),
+            "mh_gspspec": np.array([np.nan], dtype=np.float32),
+            "mass_flame_spec": np.array([1.2], dtype=np.float32),
+            "mass_flame_spec_lower": np.array([1.1], dtype=np.float32),
+            "mass_flame_spec_upper": np.array([1.3], dtype=np.float32),
+            "flags_gspspec": ["0" * 41],
+        }]},
+    )  # fmt: skip
+    write_dr4_table(
+        root / "Astrophysical_parameters" / "ApChem",
+        {"000": [{
+            "source_id": np.array([ids[0]]),
+            "mgfe_gspspec": np.array([0.30], dtype=np.float32),
+            "mgfe_gspspec_lower": np.array([0.25], dtype=np.float32),
+            "mgfe_gspspec_upper": np.array([0.35], dtype=np.float32),
+            "mgfe_gspspec_nlines": np.array([4], dtype=np.int32),
+            "mgfe_gspspec_calib": np.array([0.28], dtype=np.float32),
+            "mgfe_gspspec_calib_lower": np.array([0.22], dtype=np.float32),
+            "mgfe_gspspec_calib_upper": np.array([0.33], dtype=np.float32),
+            "fem_gspspec": np.array([-0.05], dtype=np.float32),
+            "cefe_gspspec": np.array([np.nan], dtype=np.float32),
+            "cefe_gspspec_ulim": np.array([0.8], dtype=np.float32),
+            "zrfe_gspspec": np.array([np.nan], dtype=np.float32),
+        }]},
+    )  # fmt: skip
+
+    # Cross-match rows, sorted by DR4 source_id like the real files
+    same, other = dr4_crossmatch_ids(ids, dr3_ids)
+    xm = sorted([
+        (same, int(dr3_ids[2]), 0.3, 0.01, True),
+        (other, int(dr3_ids[0]), 900.0, 2.0, False),
+        (other, int(dr3_ids[4]), 1.2, 0.02, True),
+    ])  # fmt: skip
+    write_dr4_table(
+        root / "Cross_match" / "Dr3Neighbourhood",
+        {"000": [{
+            "source_id": np.array([r[0] for r in xm]),
+            "dr3_source_id": np.array([r[1] for r in xm]),
+            "angular_distance": np.array([r[2] for r in xm], dtype=np.float32),
+            "magnitude_difference": np.array([r[3] for r in xm], dtype=np.float32),
+            "proper_motion_propagation": np.ones(len(xm), dtype=bool),
+            "probable_match": np.array([r[4] for r in xm]),
+        }]},
+    )  # fmt: skip
+    return root
+
+
+def dr4_crossmatch_ids(ids: np.ndarray, dr3_ids: np.ndarray) -> tuple[int, int]:
+    """(DR4 source sharing dr3_ids[2]'s id, a DR4 source matched to dr3_ids[4])."""
+    same = int(dr3_ids[2])
+    other = int(ids[ids != same][0])
+    return same, other
+
+
+@pytest.fixture(scope="session")
+def dr4_ids(dr4_root) -> np.ndarray:
+    return np.load(dr4_root / "ids.npy")

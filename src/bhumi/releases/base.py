@@ -16,7 +16,10 @@ Releases may add extra keys; templates must treat unknown keys as optional.
 
 from __future__ import annotations
 
+import functools
+import threading
 from abc import ABC, abstractmethod
+from collections import OrderedDict
 from typing import Any, ClassVar
 
 import numpy as np
@@ -28,6 +31,7 @@ from bhumi.vac import ValueAddedCatalogs
 CAP_RVS = "rvs"  # mean RVS spectrum
 CAP_XP = "xp"  # sampled XP spectrum
 CAP_ASTRO_PARAMS = "astro_params"  # Gaia pipeline astrophysical parameters
+CAP_RVS_PARAMS = "rvs_params"  # GSP-Spec (RVS) parameters and abundances
 CAP_VARI = "vari"  # variability classification
 CAP_NSS = "nss"  # non-single-star orbits
 CAP_VAC = "vac"  # Andrae / Zhang value-added catalogs
@@ -53,6 +57,40 @@ def to_python(val: Any) -> Any:
     if isinstance(val, bytes):
         return val.decode("utf-8")
     return val
+
+
+def cached_by_source(maxsize: int = 1024):
+    """Per-instance, thread-safe LRU cache for ``method(self, source_id)``.
+
+    A page view calls several lookups that need the same source record or
+    cross-match, and the frontend then fetches API endpoints for the same
+    source; this avoids re-reading files for each. Callers must not mutate
+    the returned value (``get_source`` results are copied by
+    ``science.compute_derived_quantities``).
+    """
+
+    def decorator(fn):
+        attr = f"_cache_{fn.__name__}"
+
+        @functools.wraps(fn)
+        def wrapper(self, source_id: int):
+            lock, cache = self.__dict__.setdefault(
+                attr, (threading.Lock(), OrderedDict())
+            )
+            with lock:
+                if source_id in cache:
+                    cache.move_to_end(source_id)
+                    return cache[source_id]
+            value = fn(self, source_id)
+            with lock:
+                cache[source_id] = value
+                while len(cache) > maxsize:
+                    cache.popitem(last=False)
+            return value
+
+        return wrapper
+
+    return decorator
 
 
 def parse_source_id(text: str | int) -> int | None:
@@ -115,6 +153,10 @@ class Release(ABC):
         return None
 
     def get_astro_params(self, source_id: int) -> dict[str, Any] | None:
+        return None
+
+    def get_rvs_params(self, source_id: int) -> dict[str, Any] | None:
+        """GSP-Spec parameters and abundances (see ``bhumi.gspspec``), or None."""
         return None
 
     def get_variability(self, source_id: int) -> dict[str, Any] | None:
@@ -180,3 +222,19 @@ class Release(ABC):
         out["andrae"] = self.vac.andrae(dr3_id)
         out["zhang"] = self.vac.zhang(dr3_id)
         return out
+
+
+def format_crossmatch(release: str, matches: list[dict]) -> dict[str, Any] | None:
+    """Sort cross-match candidates best-first and wrap in the standard payload."""
+    if not matches:
+        return None
+    matches = sorted(
+        matches,
+        key=lambda m: (
+            not m["probable_match"],
+            m["angular_distance_mas"]
+            if m["angular_distance_mas"] is not None
+            else np.inf,
+        ),
+    )
+    return {"release": release, "matches": matches, "best": matches[0]}

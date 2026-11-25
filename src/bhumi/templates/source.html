@@ -251,7 +251,7 @@
 
         <h3>Color–Magnitude Diagram</h3>
         <div class="plot-wrapper">
-          <span class="plot-info">i<span class="plot-info-tooltip">Background density: all {{ release.label }} sources with parallax S/N &gt; 8 and valid BP/RP photometry (~130M stars). Colored points: stars from the same data file as this source.</span></span>
+          <span class="plot-info">i<span class="plot-info-tooltip">Background density: all {{ release.label }} sources with parallax S/N &gt; 8 and valid BP/RP photometry (~130M stars). Colored points: stars near this source in the same data file, with parallax S/N &gt; 5.</span></span>
           <div id="cmd-plot" class="plot-container">
             <p class="loading">Loading CMD...</p>
           </div>
@@ -296,14 +296,26 @@
       {% endif %}
 
       <!-- Stellar Parameters (value-added catalogs) -->
-      {% if andrae or zhang or astro_params %}
+      {% if andrae or zhang or astro_params or rvs_params %}
       <section class="card" id="section-stellar-params">
         <h2>Stellar Parameters</h2>
         {% if vac_dr3_source_id is not none and vac_dr3_source_id != source_id %}
         <p class="note">Value-added catalog values are for the matched Gaia DR3 source {{ vac_dr3_source_id }}.</p>
         {% endif %}
 
-        {% if astro_params %}
+        {% if astro_params and astro_params.rows %}
+        <h3>{{ release.label }} Pipeline</h3>
+        <table class="data-table">
+          <tbody>
+            {% for row in astro_params.rows %}
+            <tr>
+              <td class="label">{{ row.label }}</td>
+              <td>{{ row.value }} {{ row.unit }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% elif astro_params %}
         <h3>{{ release.label }} Pipeline</h3>
         <div class="two-col-grid">
           <table class="data-table">
@@ -347,34 +359,6 @@
           </table>
           <table class="data-table">
             <tbody>
-              {% if astro_params.teff_gspspec is not none %}
-              <tr>
-                <td class="label">T<sub>eff</sub> (GSP-Spec)</td>
-                <td>{{ "%.0f"|format(astro_params.teff_gspspec) }}
-                  <span class="ci">{% if astro_params.teff_gspspec_lower is not none and astro_params.teff_gspspec_upper is not none %}({{ "%.0f"|format(astro_params.teff_gspspec_lower) }}, {{ "%.0f"|format(astro_params.teff_gspspec_upper) }}){% endif %}</span> K</td>
-              </tr>
-              {% endif %}
-              {% if astro_params.logg_gspspec is not none %}
-              <tr>
-                <td class="label">log g (GSP-Spec)</td>
-                <td>{{ "%.3f"|format(astro_params.logg_gspspec) }}
-                  <span class="ci">{% if astro_params.logg_gspspec_lower is not none and astro_params.logg_gspspec_upper is not none %}({{ "%.3f"|format(astro_params.logg_gspspec_lower) }}, {{ "%.3f"|format(astro_params.logg_gspspec_upper) }}){% endif %}</span> dex</td>
-              </tr>
-              {% endif %}
-              {% if astro_params.mh_gspspec is not none %}
-              <tr>
-                <td class="label">[M/H] (GSP-Spec)</td>
-                <td>{{ "%.3f"|format(astro_params.mh_gspspec) }}
-                  <span class="ci">{% if astro_params.mh_gspspec_lower is not none and astro_params.mh_gspspec_upper is not none %}({{ "%.3f"|format(astro_params.mh_gspspec_lower) }}, {{ "%.3f"|format(astro_params.mh_gspspec_upper) }}){% endif %}</span> dex</td>
-              </tr>
-              {% endif %}
-              {% if astro_params.alphafe_gspspec is not none %}
-              <tr>
-                <td class="label">[α/Fe] (GSP-Spec)</td>
-                <td>{{ "%.3f"|format(astro_params.alphafe_gspspec) }}
-                  <span class="ci">{% if astro_params.alphafe_gspspec_lower is not none and astro_params.alphafe_gspspec_upper is not none %}({{ "%.3f"|format(astro_params.alphafe_gspspec_lower) }}, {{ "%.3f"|format(astro_params.alphafe_gspspec_upper) }}){% endif %}</span> dex</td>
-              </tr>
-              {% endif %}
               {% if astro_params.mass_flame is not none %}
               <tr>
                 <td class="label">Mass (FLAME)</td>
@@ -407,6 +391,76 @@
           </table>
         </div>
         <p class="note">Confidence intervals shown in parentheses are 16th–84th percentile.</p>
+        {% endif %}
+
+        {% if rvs_params %}
+        <h3>RVS Spectroscopy (GSP-Spec)</h3>
+        {% if rvs_params.parameters or rvs_params.flame %}
+        <div class="two-col-grid">
+          {% if rvs_params.parameters %}
+          <table class="data-table">
+            <tbody>
+              {% for row in rvs_params.parameters %}
+              <tr>
+                <td class="label">{{ row.label }}</td>
+                <td>{{ row.value }}
+                  <span class="ci">{% if row.lower is not none and row.upper is not none %}({{ row.lower }}, {{ row.upper }}){% endif %}</span>
+                  {{ row.unit }}{% if row.calibrated %} <span class="tag" title="Calibrated value">cal</span>{% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% endif %}
+          {% if rvs_params.flame %}
+          <table class="data-table">
+            <tbody>
+              {% for row in rvs_params.flame %}
+              <tr>
+                <td class="label">{{ row.label }} (FLAME)</td>
+                <td>{{ row.value }}
+                  <span class="ci">{% if row.lower is not none and row.upper is not none %}({{ row.lower }}, {{ row.upper }}){% endif %}</span>
+                  {{ row.unit }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% endif %}
+        </div>
+        {% endif %}
+
+        {% if rvs_params.abundances %}
+        <h4>Chemical abundances</h4>
+        <div class="abundance-grid">
+          <div id="abundance-plot" class="plot-container"></div>
+          <table class="data-table abundance-table">
+            <thead>
+              <tr><th></th><th>Value (16th, 84th)</th><th>N<sub>lines</sub></th></tr>
+            </thead>
+            <tbody>
+              {% for a in rvs_params.abundances %}
+              <tr>
+                <td class="label">{{ a.label }}</td>
+                <td>
+                  {% if a.value is not none %}
+                  {{ "%.2f"|format(a.value) }}
+                  <span class="ci">{% if a.lower is not none and a.upper is not none %}({{ "%.2f"|format(a.lower) }}, {{ "%.2f"|format(a.upper) }}){% endif %}</span>
+                  {% if a.calibrated %}<span class="tag" title="Calibrated value">cal</span>{% endif %}
+                  {% else %}
+                  &lt; {{ "%.2f"|format(a.upper_limit) }} <span class="note">(upper limit)</span>
+                  {% endif %}
+                </td>
+                <td>{{ a.nlines if a.nlines is not none else "—" }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+        <p class="note">
+          Confidence intervals are 16th–84th percentiles.
+          {% if rvs_params.flags %}GSP-Spec quality flags: <code class="flags">{{ rvs_params.flags }}</code> (see the {{ release.label }} documentation; leading zeros mean no warnings).{% endif %}
+        </p>
+        <script type="application/json" id="abundance-data">{{ rvs_params.abundances | tojson }}</script>
         {% endif %}
 
         {% if andrae or zhang %}
@@ -535,7 +589,7 @@
             {% if nss_orbit.nss_solution_type is defined %}
             <tr>
               <td class="label">Solution type</td>
-              <td>{{ nss_orbit.nss_solution_type }}</td>
+              <td>{{ nss_orbit.nss_solution_type }}{% if nss_orbit.n_solutions %} <span class="note">(most significant of {{ nss_orbit.n_solutions }})</span>{% endif %}</td>
             </tr>
             {% endif %}
             {% if nss_orbit.period is not none %}
@@ -566,6 +620,13 @@
         {% else %}
         <p class="note">No non-single-star solution in {{ release.label }}.</p>
         {% endif %}
+      </section>
+      {% endif %}
+
+      {% if source.orbit_skipped_reason %}
+      <section class="card" id="section-kinematics">
+        <h2>Galactic Kinematics &amp; Orbit</h2>
+        <p class="note">{{ source.orbit_skipped_reason }}</p>
       </section>
       {% endif %}
 
