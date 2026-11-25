@@ -192,7 +192,7 @@ class DR4Release(Release):
         row = self._read_one("GaiaSource", source_id, SOURCE_COLUMNS)
         if row is None:
             return None
-        src = {k: to_python(v) for k, v in row.items()}
+        src = apply_parallax_bias({k: to_python(v) for k, v in row.items()})
         # Availability hints: unknown without reading the product tables, so
         # leave RVS as None ("try"); DR4 XP sampled spectra are not served.
         src["has_rvs"] = None
@@ -203,7 +203,8 @@ class DR4Release(Release):
         """CMD of the stars in the same GaiaSource row group (a patch of sky)."""
         cols = [
             "parallax",
-            "parallax_over_error",
+            "parallax_error",
+            "tentative_parallax_bias",
             "phot_g_mean_mag",
             "phot_bp_mean_mag",
             "phot_rp_mean_mag",
@@ -220,14 +221,18 @@ class DR4Release(Release):
         def arr(c):
             return tbl[c].to_numpy(zero_copy_only=False).astype(float)
 
+        # Zero-point-corrected parallaxes (uncorrected where the bias is null)
+        plx = arr("parallax") - np.nan_to_num(arr("tentative_parallax_bias"))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            snr = plx / arr("parallax_error")
         return science.cmd_from_arrays(
             source_id,
             tbl["source_id"].to_numpy(),
-            arr("parallax"),
+            plx,
             arr("phot_g_mean_mag"),
             arr("phot_bp_mean_mag"),
             arr("phot_rp_mean_mag"),
-            parallax_snr=arr("parallax_over_error"),
+            parallax_snr=snr,
         )
 
     def random_source_id(self, kind: str = "any", max_attempts: int = 20) -> int | None:
@@ -569,7 +574,7 @@ class DR4Release(Release):
 
         terms = (
             "parallax and proper motion"
-            if src.get("parallax") is not None
+            if src.get("parallax_catalog", src.get("parallax")) is not None
             else "proper motion"
         )
         return {
@@ -641,13 +646,37 @@ def al_residuals(
     dt_yr = (t - ref_days * 365.25) / 365.25
 
     model = np.zeros_like(w)
-    if src.get("parallax") is not None:
-        model += src["parallax"] * np.nan_to_num(f_al)
+    # The epoch abscissae were fitted with the catalog (uncorrected) parallax
+    plx = src.get("parallax_catalog", src.get("parallax"))
+    if plx is not None:
+        model += plx * np.nan_to_num(f_al)
     if src.get("pmra") is not None and src.get("pmdec") is not None:
         model += (
             src["pmra"] * np.sin(psi_rad) + src["pmdec"] * np.cos(psi_rad)
         ) * dt_yr
     return tb, psi, w - model, err, used
+
+
+def apply_parallax_bias(src: dict[str, Any]) -> dict[str, Any]:
+    """Replace ``parallax`` with the zero-point-corrected value, in place.
+
+    DR4 provides ``tentative_parallax_bias`` (typically −0.02 to −0.05 mas);
+    the corrected parallax is ``parallax − bias``, and everything downstream
+    (distance, S/N cuts, kinematics, orbits) uses it. The catalog value is
+    kept as ``parallax_catalog``; sources with a null bias (mostly
+    2-parameter solutions) are left uncorrected.
+    """
+    plx = src.get("parallax")
+    bias = src.get("tentative_parallax_bias")
+    err = src.get("parallax_error")
+    src["parallax_catalog"] = plx
+    src["parallax_bias"] = bias
+    src["parallax_corrected"] = plx is not None and bias is not None
+    if src["parallax_corrected"]:
+        src["parallax"] = plx - bias
+        if err:
+            src["parallax_over_error"] = src["parallax"] / err
+    return src
 
 
 def _rv_series(name: str, t, rv, err, flagged) -> list[dict[str, Any]]:

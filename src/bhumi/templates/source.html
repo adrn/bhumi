@@ -101,7 +101,11 @@
                     >S/N = {{ "%.1f"|format(source.parallax_over_error)
                     }}</span
                   >
-                  {% endif %} {% else %} — {% endif %}
+                  {% endif %}
+                  {% if source.parallax_corrected %}
+                  <br /><span class="note">Zero-point corrected (bias {{ "%+.4f"|format(source.parallax_bias) }} mas; catalog value {{ "%.4f"|format(source.parallax_catalog) }} mas)</span>
+                  {% endif %}
+                  {% else %} — {% endif %}
                 </td>
               </tr>
               <tr>

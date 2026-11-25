@@ -209,6 +209,7 @@ def dr4_sid(hp8: int, k: int) -> int:
 # Synthetic DR4 mirror. Sources live in region "000" (HEALPix-8 pixels
 # 0-4095), the same sky as the DR3 fixture, so cross-matches resolve.
 DR4_N = 12
+DR4_PLX_BIAS = -0.03
 AL_NOISE_MAS = 0.2
 
 
@@ -250,6 +251,8 @@ def dr4_root(tmp_path_factory, dr3_ids) -> Path:
         "phot_rp_mean_mag": rng.uniform(7, 17, n).astype(np.float32),
         "ruwe": np.full(n, 1.0, dtype=np.float32),
         "ref_epoch": np.full(n, 2017.5),
+        # zero-point bias; null for the last source (left uncorrected)
+        "tentative_parallax_bias": np.append(np.full(n - 1, DR4_PLX_BIAS), np.nan),
         "ap_origin": np.array(["<b>Aeneas</b>"] * n),  # markup must be escaped
         "teff": np.full(n, 5800.0, dtype=np.float32),
         "logg": np.full(n, 4.4, dtype=np.float32),

@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from conftest import AL_NOISE_MAS, dr4_crossmatch_ids
+from conftest import AL_NOISE_MAS, DR4_PLX_BIAS, dr4_crossmatch_ids
 from fastapi.testclient import TestClient
 
 from bhumi.app import create_app
@@ -188,6 +188,7 @@ def test_dr4_pages(both, dr4_ids, dr3_ids):
     html = client.get(f"/dr4/?source_id={dr4_ids[0]}").text
     assert "RVS Spectroscopy (GSP-Spec)" in html and 'id="abundance-data"' in html
     assert "&lt; 0.80" in html  # Ce upper limit
+    assert "Zero-point corrected (bias -0.0300 mas" in html
 
     html = client.get(f"/dr3/?source_id={dr3_ids[4]}").text
     assert "Gaia DR4 counterpart:" in html
@@ -206,3 +207,22 @@ def test_dr4_pages(both, dr4_ids, dr3_ids):
     assert client.get(f"/dr4/api/xp/{other}").status_code == 404
     r = client.get(f"/dr4/api/timeseries/epoch_phot/{dr4_ids[0]}")
     assert r.status_code == 200 and r.json()["kind"] == "epoch_phot"
+
+
+def test_parallax_zero_point_correction(dr4, dr4_ids):
+    src = dr4.get_source(int(dr4_ids[0]))
+    assert src["parallax_corrected"] and src["parallax_bias"] == pytest.approx(
+        DR4_PLX_BIAS
+    )
+    assert src["parallax"] == pytest.approx(src["parallax_catalog"] - DR4_PLX_BIAS)
+    assert src["parallax_over_error"] == pytest.approx(src["parallax"] / 0.05)
+    # Distances use the corrected parallax
+    from bhumi import science
+
+    d = science.compute_derived_quantities(src)
+    assert d["distance_kpc"] == pytest.approx(1 / src["parallax"], rel=1e-3)
+    # Null bias → uncorrected
+    last = dr4.get_source(int(dr4_ids[-1]))
+    assert (
+        not last["parallax_corrected"] and last["parallax"] == last["parallax_catalog"]
+    )
