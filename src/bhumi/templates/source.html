@@ -29,6 +29,15 @@
           >Download Notebook 📓</a
         >
         {% endif %}
+        {% if release.has("download_hdf5") %}
+        <a
+          href="{{ api_base }}/download/{{ source_id }}"
+          class="ext-link-btn"
+          download="gaia_{{ release.name }}_{{ source_id }}.h5"
+          title="All data for this source (raw Gaia rows and Bhumi-derived values), built on request; may take a few seconds"
+          >Download data (HDF5)</a
+        >
+        {% endif %}
         <a
           href="https://simbad.u-strasbg.fr/simbad/sim-id?Ident={{ release.label | replace(" ", "+") }}+{{ source_id }}"
           target="_blank"

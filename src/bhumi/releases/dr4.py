@@ -23,16 +23,20 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pyarrow as pa
 from markupsafe import Markup
 
-from bhumi import gspspec, nss, science
+from bhumi import ACKNOWLEDGEMENT, SITE_URL, flags, gspspec, nss, science
+from bhumi.export import ExportItem
 from bhumi.releases.base import (
     CAP_ACTIONS,
+    CAP_DOWNLOAD,
     CAP_EPOCH_RVS_SPECTRA,
     CAP_ASTRO_PARAMS,
     CAP_CROSSMATCH,
@@ -141,6 +145,52 @@ MAX_TIMESERIES_POINTS = 5000
 # (chi2/dof ~ 1 for NSS SB1 solutions; J2010.0 and J2016.0 fit far worse).
 T_PERIASTRON_OFFSET_DAYS = DAYS_J2010_TO_J2017_5
 
+# HDF5 download: (group path, table) for every per-source table the page
+# draws on. Value-added catalogs are deliberately excluded. XP data: add here
+# with the XP viewer (TODO.md).
+EXPORT_TABLES = [
+    ("gaia_source", "GaiaSource"),
+    ("spectra/rvs_mean", "RvsMeanSpectrum"),
+    ("spectra/rvs_epoch", "RvsEpochSpectrum"),
+    ("timeseries/epoch_photometry", "EpochPhotometry"),
+    ("timeseries/epoch_rv_single", "RvsEpochParametersSingle"),
+    ("timeseries/epoch_rv_double", "RvsEpochParametersDouble"),
+    ("timeseries/epoch_astrometry", "EpochAstrometry"),
+    ("astrophysical_parameters/ap_rvs", "ApRvs"),
+    ("astrophysical_parameters/ap_chem", "ApChem"),
+    ("variability/vari_classifier_result", "VariClassifierResult"),
+    ("variability/vari_eclipsing_binary", "VariEclipsingBinary"),
+    ("variability/vari_rrlyrae", "VariRrlyrae"),
+    ("variability/vari_cepheid", "VariCepheid"),
+    ("variability/vari_long_period_variable", "VariLongPeriodVariable"),
+    ("variability/vari_rotation_modulation", "VariRotationModulation"),
+    ("nss/two_body_orbit", "NssTwoBodyOrbit"),
+    ("nss/rvs_two_body_orbit", "RvsTwoBodyOrbit"),
+    ("nss/multiple_orbits", "NssMultipleOrbits"),
+    ("nss/acceleration_astro", "NssAccelerationAstro"),
+    ("nss/non_linear_spectro", "NssNonLinearSpectro"),
+    ("nss/vim_fl", "NssVimFl"),
+    ("nss/masses", "NssMasses"),
+    ("nss/multiplicity", "NssMultiplicity"),
+    ("nss/resolved_pair", "NssResolvedPair"),
+    ("nss/optical_pair", "OpticalPair"),
+    ("crossmatch/dr3_neighbourhood", "Dr3Neighbourhood"),
+]
+# Pair tables are keyed by the primary; also export rows where this source
+# is the secondary
+EXPORT_SECONDARY_TABLES = [
+    ("nss/resolved_pair_as_secondary", "NssResolvedPair"),
+    ("nss/optical_pair_as_secondary", "OpticalPair"),
+]
+
+# Bhumi-derived keys of the normalized source record exported under /derived
+_DERIVED_KEYS = [
+    "parallax", "parallax_over_error", "parallax_catalog", "parallax_bias",
+    "parallax_corrected", "distance_kpc", "distance_kpc_err", "distance_modulus",
+    "distance_modulus_err", "pm_total", "v_tan_km_s", "pmra_snr", "pmdec_snr",
+    "rv_snr", "has_radial_velocity", "has_6d", "orbit_skipped_reason",
+]  # fmt: skip
+
 
 def _round_list(values, ndigits: int) -> list[float | None]:
     out = []
@@ -162,6 +212,7 @@ class DR4Release(Release):
             CAP_RVS,
             CAP_RVS_PARAMS,
             CAP_EPOCH_RVS_SPECTRA,
+            CAP_DOWNLOAD,
             CAP_ASTRO_PARAMS,
             CAP_VARI,
             CAP_NSS,
@@ -484,6 +535,156 @@ class DR4Release(Release):
         ):
             return None
         return out
+
+    def export_contents(self, source_id: int):
+        """Raw rows of every table in EXPORT_TABLES plus Bhumi's derived values."""
+        src = self.get_source(source_id)
+        if src is None:
+            return None
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            primary = {
+                p: pool.submit(self._read, t, source_id, None) for p, t in EXPORT_TABLES
+            }
+            secondary = {
+                p: pool.submit(self._read_as_secondary, t, source_id)
+                for p, t in EXPORT_SECONDARY_TABLES
+            }
+            raw = {p: f.result() for p, f in {**primary, **secondary}.items()}
+        tables = dict(EXPORT_TABLES + EXPORT_SECONDARY_TABLES)
+
+        items: dict[str, ExportItem] = {}
+        for path, tbl in raw.items():
+            if tbl is None or tbl.num_rows == 0:
+                continue
+            items[path] = ExportItem(
+                tbl,
+                self.table(tables[path]).field_info,
+                {"source_table": tables[path]},
+            )
+
+        # Epoch spectra: time order, the wavelength grid, and joined epoch RVs
+        if "spectra/rvs_epoch" in items:
+            item = items["spectra/rvs_epoch"]
+            item.data = item.data.sort_by("obs_time_rv")
+            epochs = self.get_epoch_spectra("rvs", source_id) or {"epochs": []}
+            rv_by_transit = {e["transit_id"]: e for e in epochs["epochs"]}
+            for name, key, desc in (
+                (
+                    "epoch_radial_velocity",
+                    "rv",
+                    "Valid epoch RV joined on transit_id (Bhumi)",
+                ),
+                (
+                    "epoch_radial_velocity_error",
+                    "rv_error",
+                    "Error of the joined epoch RV (Bhumi)",
+                ),
+            ):
+                values = [
+                    rv_by_transit.get(t, {}).get(key)
+                    for t in item.data["transit_id"].to_pylist()
+                ]
+                item.data = item.data.append_column(
+                    name, pa.array(values, pa.float64())
+                )
+                item.field_info = {**item.field_info, name: (desc, "km.s**-1")}
+            item.attrs["frame"] = "barycentric (the mean spectrum is rest-frame)"
+            items["spectra/rvs_epoch_wavelength"] = ExportItem(
+                {"wavelength": RVS_WAVELENGTH_NM}, attrs={"unit": "nm"}
+            )
+        if "spectra/rvs_mean" in items:
+            items["spectra/rvs_mean"].attrs["frame"] = "rest"
+            items["spectra/rvs_mean_wavelength"] = ExportItem(
+                {"wavelength": RVS_WAVELENGTH_NM}, attrs={"unit": "nm"}
+            )
+
+        # Bhumi-derived quantities
+        derived = science.compute_derived_quantities(src)
+        items["derived"] = ExportItem(
+            {k: derived.get(k) for k in _DERIVED_KEYS},
+            attrs={
+                "description": "Quantities derived by Bhumi; parallax is zero-point "
+                "corrected (parallax_catalog − parallax_bias) where a bias exists",
+                "parallax_snr_min_for_distance": science.PARALLAX_SNR_MIN,
+            },
+        )
+        if derived["has_6d"]:
+            galcen = science.compute_galactocentric(derived)
+            items["derived/galactocentric"] = ExportItem(
+                galcen,
+                attrs={
+                    "galcen_distance_kpc": science.GALCEN_DISTANCE_KPC,
+                    "galcen_v_sun_km_s": list(science.GALCEN_V_SUN_KMS),
+                },
+            )
+            orbit = science.compute_orbit(derived)
+            if orbit:
+                items["derived/orbit"] = ExportItem(
+                    orbit["params"],
+                    attrs={
+                        "potential": 'gala MilkyWayPotential(version="v2")',
+                        "integration": "8 Gyr backward, dt = -0.5 Myr",
+                    },
+                )
+        periods = [
+            {"label": p["label"], "period_days": p["period"], "t0_days": p["t0"]}
+            for p in self.get_periods(source_id)
+        ]
+        if periods:
+            items["derived/periods"] = ExportItem(
+                pa.Table.from_pylist(periods),
+                attrs={"t0": "days since J2010.0 (periastron for orbits)"},
+            )
+        if "astrophysical_parameters/ap_rvs" in items:
+            flag_str = (
+                items["astrophysical_parameters/ap_rvs"]
+                .data["flags_gspspec"][0]
+                .as_py()
+            )
+            decoded = flags.decode_gspspec(flag_str, "dr4")
+            if decoded and decoded["documented"]:
+                items["derived/gspspec_flags"] = ExportItem(
+                    {
+                        "raw": decoded["raw"],
+                        "parameters": decoded["parameters"],
+                        "abundances": [
+                            {"key": k, **v} for k, v in decoded["abundances"].items()
+                        ],
+                    },
+                    attrs={"source": "Gaia DR4 data model, ap_rvs.flags_gspspec"},
+                )
+        if "timeseries/epoch_astrometry" in items:
+            res = al_residuals(
+                items["timeseries/epoch_astrometry"].data.to_pydict(), src
+            )
+            if res is not None:
+                tb, psi, resid, err, used = res
+                items["timeseries/epoch_astrometry_residuals"] = ExportItem(
+                    {
+                        "time_days": tb,
+                        "scan_pos_angle_deg": psi,
+                        "al_residual_mas": resid,
+                        "al_error_mas": err,
+                        "used_by_agis": used,
+                    },
+                    attrs={
+                        "description": "Per-CCD along-scan abscissa minus the catalog "
+                        "parallax + proper-motion model (Bhumi)",
+                        "time": "barycentric, days since J2010.0",
+                    },
+                )
+
+        root = {
+            "source_id": source_id,
+            "release": self.label,
+            "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "generator": f"Bhumi ({SITE_URL})",
+            "acknowledgement": ACKNOWLEDGEMENT,
+            "time_convention": "epoch times in days since J2010.0 (JD 2455197.5, TCB)",
+            "contents": "Raw Gaia rows (one group per table; column units and "
+            "descriptions as attributes) and Bhumi-derived quantities under /derived",
+        }
+        return root, items
 
     def _read_as_secondary(self, table: str, source_id: int):
         """Pair-table rows where this source is the secondary component.

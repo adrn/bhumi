@@ -16,7 +16,9 @@ variability and binarity, Galactic kinematics and an orbit (when full 6D
 phase-space information with parallax S/N > 5 exists), and — for DR4 — epoch
 photometry, radial velocities, and astrometry, with phase-folding and orbit
 model overlays. Each page links to its counterpart in the other release and
-offers a downloadable notebook that reproduces it.
+offers a downloadable notebook that reproduces it. DR4 pages also offer all of
+the source's data as one HDF5 file (raw Gaia rows with units and
+descriptions, plus Bhumi's derived quantities).
 
 ## URLs
 

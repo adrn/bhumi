@@ -42,6 +42,7 @@ CAP_EPOCH_ASTROM = "epoch_astrom"  # time series: epoch astrometry
 CAP_NOTEBOOK = "notebook"  # downloadable reproduction notebook
 CAP_ACTIONS = "actions"  # orbital actions from a value-added catalog
 CAP_EPOCH_RVS_SPECTRA = "epoch_rvs_spectra"  # per-transit RVS spectra
+CAP_DOWNLOAD = "download_hdf5"  # all source data as one HDF5 file
 
 # Epoch-spectra kinds and the capability each needs ("xp" planned, TODO.md)
 EPOCH_SPECTRA_CAPS = {"rvs": CAP_EPOCH_RVS_SPECTRA}
@@ -196,6 +197,15 @@ class Release(ABC):
                 ],
                 "best": <first element of matches, or None>,
             }
+        """
+        return None
+
+    def export_contents(self, source_id: int):
+        """Everything for the HDF5 download, or None if the source is unknown.
+
+        Returns ``(root_attrs, items)`` where ``items`` maps an HDF5 group path
+        to a ``bhumi.export.ExportItem`` (a raw ``pyarrow`` table with its
+        field descriptions/units, or a dict of derived quantities).
         """
         return None
 

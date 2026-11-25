@@ -15,8 +15,9 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from bhumi import notebook, science
+from bhumi import export, notebook, science
 from bhumi.releases.base import (
+    CAP_DOWNLOAD,
     CAP_NSS,
     CAP_ACTIONS,
     CAP_NOTEBOOK,
@@ -245,6 +246,24 @@ def make_release_router(
         if result is None:
             raise HTTPException(status_code=404, detail="No XP spectrum available")
         return result
+
+    @router.get("/api/download/{source_id}")
+    def api_download(source_id: int) -> Response:
+        """All of the source's data as one HDF5 file (built on request)."""
+        if not release.has(CAP_DOWNLOAD):
+            raise HTTPException(
+                status_code=404, detail="No HDF5 download for this release"
+            )
+        contents = release.export_contents(source_id)
+        if contents is None:
+            raise HTTPException(status_code=404, detail="Source not found")
+        data = export.build_hdf5(*contents)
+        filename = f"gaia_{release.name}_{source_id}.h5"
+        return Response(
+            content=data,
+            media_type="application/x-hdf5",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     @router.get("/api/epoch_spectra/{kind}/{source_id}")
     def api_epoch_spectra(kind: str, source_id: int) -> dict:
