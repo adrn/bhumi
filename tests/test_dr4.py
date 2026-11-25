@@ -60,6 +60,7 @@ def test_variability_and_nss_pick_best(dr4, dr4_ids):
     assert v["best_class_name"] == "ECL" and v["best_class_score"] == pytest.approx(0.9)
     nss = dr4.get_nss_orbit(int(dr4_ids[4]))
     assert nss["nss_solution_type"] == "Orbital" and nss["n_solutions"] == 2
+    assert dr4.get_nss_orbit(int(dr4_ids[0]))["nss_solution_type"] == "SB1"
     assert nss["semi_amplitude_primary"] is None
     assert dr4.get_variability(int(dr4_ids[0])) is None
 
@@ -226,3 +227,38 @@ def test_parallax_zero_point_correction(dr4, dr4_ids):
     assert (
         not last["parallax_corrected"] and last["parallax"] == last["parallax_catalog"]
     )
+
+
+def test_periods(dr4, dr4_ids):
+    periods = {p["label"]: p for p in dr4.get_periods(int(dr4_ids[0]))}
+    assert set(periods) == {"NSS SB1 orbit", "Eclipsing binary"}
+    sb1 = periods["NSS SB1 orbit"]
+    assert sb1["period"] == 30.0
+    assert sb1["t0"] == pytest.approx(5.0 + 7.5 * 365.25)  # J2017.5 → J2010 days
+    assert sb1["model"]["K1"] == 20.0 and sb1["model"]["K2"] is None
+    assert periods["Eclipsing binary"]["period"] == 2.0
+    # Incomplete elements: period usable for folding, but no RV model
+    p4 = {p["label"]: p for p in dr4.get_periods(int(dr4_ids[4]))}
+    assert p4["NSS SB1 orbit"]["model"] is None and "NSS Orbital orbit" in p4
+    assert dr4.get_periods(int(dr4_ids[1])) == []
+
+
+def test_rv_model_overlay_and_folding_metadata(dr4, dr4_ids):
+    from bhumi import science
+
+    ts = dr4.get_timeseries("epoch_rv", int(dr4_ids[0]))
+    assert ts["n_points"] == 5  # data only
+    assert [p["label"] for p in ts["periods"]] == ["NSS SB1 orbit", "Eclipsing binary"]
+    assert "model" not in ts["periods"][0]  # elements stay server-side
+    (panel,) = ts["panels"]
+    assert panel["time_axis"]
+    (model,) = [s for s in panel["series"] if s.get("mode") == "lines"]
+    assert model["period_id"] == ts["periods"][0]["id"]
+    # phase 0 is periastron (t = t0): compare with the model evaluated there
+    expected = science.kepler_rv([0.0], 30.0, 0.0, 0.3, 45.0, 20.0, 10.0)[0]
+    assert model["phase_y"][0] == pytest.approx(expected, abs=1e-3)
+    assert min(model["x"]) < min(panel["series"][0]["x"])  # spans the data
+
+    astrom = dr4.get_timeseries("epoch_astrom", int(dr4_ids[0]))
+    assert [p["time_axis"] for p in astrom["panels"]] == [True, False]
+    assert dr4.get_timeseries("epoch_phot", int(dr4_ids[1]))["periods"] == []

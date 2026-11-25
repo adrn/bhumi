@@ -354,15 +354,28 @@ def dr4_root(tmp_path_factory, dr3_ids) -> Path:
             "classifier_best_class_prob": np.array([0.4, 0.9], dtype=np.float32),
         }]},
     )  # fmt: skip
+    # NSS: a complete SB1 for source 0 (has epoch RVs); SB1 + astrometric
+    # orbit for source 4. Other variability tables are deliberately absent.
     write_dr4_table(
         root / "Non-single_stars" / "NssTwoBodyOrbit",
         {"000": [{
-            "source_id": np.array([ids[4], ids[4]]),
-            "solution_type": ["SB1", "Orbital"],
-            "period": np.array([12.0, 400.0]),
-            "eccentricity": np.array([0.1, 0.3]),
-            "semi_amplitude_primary": np.array([8.0, np.nan]),
-            "significance": np.array([5.0, 50.0]),
+            "source_id": np.array([ids[0], ids[4], ids[4]]),
+            "solution_type": ["SB1", "SB1", "Orbital"],
+            "period": np.array([30.0, 12.0, 400.0]),
+            "t_periastron": np.array([5.0, np.nan, np.nan]),
+            "eccentricity": np.array([0.3, 0.1, 0.3]),
+            "arg_periastron": np.array([45.0, np.nan, np.nan]),
+            "semi_amplitude_primary": np.array([20.0, 8.0, np.nan]),
+            "center_of_mass_velocity": np.array([10.0, np.nan, np.nan]),
+            "significance": np.array([30.0, 5.0, 50.0]),
+        }]},
+    )  # fmt: skip
+    write_dr4_table(
+        root / "Variability" / "VariEclipsingBinary",
+        {"000": [{
+            "source_id": np.array([ids[0]]),
+            "frequency": np.array([0.5]),
+            "reference_time": np.array([2000.0]),
         }]},
     )  # fmt: skip
     # SB2 epoch RVs for source 3: primary valid, secondary partly invalid

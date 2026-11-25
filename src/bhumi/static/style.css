@@ -583,6 +583,23 @@ a.release-tab:hover {
   margin-top: 1rem;
 }
 
+.fold-control {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-dim);
+}
+
+.fold-control select {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.15rem 0.4rem;
+  font-size: 0.85rem;
+  max-width: 100%;
+}
+
 /* GSP-Spec (RVS) parameters and abundances */
 .tag {
   display: inline-block;

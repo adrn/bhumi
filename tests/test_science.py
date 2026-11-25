@@ -71,3 +71,18 @@ def test_abundance_labels_and_order():
     assert [abundance_label(k) for k in ("fem", "feiim", "mgfe", "kfe")] == [
         "[Fe/M]", "[Fe II/M]", "[Mg/Fe]", "[K/Fe]"
     ]  # fmt: skip
+
+
+def test_kepler_rv_circular_and_mean():
+    t = np.linspace(0, 10, 7)
+    v = science.kepler_rv(t, 10.0, 0.0, 0.0, 0.0, 5.0, 3.0)
+    assert v == pytest.approx(3.0 + 5.0 * np.cos(2 * np.pi * t / 10.0))
+    # The time-average of any Keplerian RV curve is the systemic velocity
+    tt = np.linspace(0, 30, 300_001)
+    for e, w in [(0.3, 45.0), (0.8, 200.0)]:
+        v = science.kepler_rv(tt, 30.0, 5.0, e, w, 20.0, -7.0)
+        assert v.mean() == pytest.approx(-7.0, abs=0.01)
+        # extremes are gamma + K (1 + e cos w) and gamma - K (1 - e cos w)
+        ecw = e * np.cos(np.deg2rad(w))
+        assert v.max() == pytest.approx(-7.0 + 20.0 * (1 + ecw), abs=0.01)
+        assert v.min() == pytest.approx(-7.0 - 20.0 * (1 - ecw), abs=0.01)

@@ -64,6 +64,12 @@ TABLES = {
     "ApChem": "Astrophysical_parameters/ApChem",
     "VariClassifierResult": "Variability/VariClassifierResult",
     "NssTwoBodyOrbit": "Non-single_stars/NssTwoBodyOrbit",
+    "RvsTwoBodyOrbit": "Spectroscopy/RvsTwoBodyOrbit",
+    "VariEclipsingBinary": "Variability/VariEclipsingBinary",
+    "VariRrlyrae": "Variability/VariRrlyrae",
+    "VariCepheid": "Variability/VariCepheid",
+    "VariLongPeriodVariable": "Variability/VariLongPeriodVariable",
+    "VariRotationModulation": "Variability/VariRotationModulation",
     "Dr3Neighbourhood": "Cross_match/Dr3Neighbourhood",
 }
 
@@ -115,6 +121,11 @@ NS_PER_DAY = 86400e9
 MAG_ERR_FACTOR = 2.5 / np.log(10)  # σ_mag ≈ 1.0857 / (flux / σ_flux)
 
 MAX_TIMESERIES_POINTS = 5000
+
+# NSS / RVS two-body t_periastron is in days from J2017.5 (the DR4 reference
+# epoch): verified by evaluating the Keplerian RV model against epoch RVs
+# (chi2/dof ~ 1 for NSS SB1 solutions; J2010.0 and J2016.0 fit far worse).
+T_PERIASTRON_OFFSET_DAYS = DAYS_J2010_TO_J2017_5
 
 
 def _round_list(values, ndigits: int) -> list[float | None]:
@@ -405,10 +416,91 @@ class DR4Release(Release):
         if fn is None:
             return None
         try:
-            return fn(source_id)
+            payload = fn(source_id)
         except Exception:
             logger.exception("%s time series failed for %d", kind, source_id)
             return None
+        if payload and payload.get("panels"):
+            for panel in payload["panels"]:
+                panel["time_axis"] = panel["x_label"] == TIME_LABEL
+            payload["periods"] = [
+                {k: p[k] for k in ("id", "label", "period", "t0")}
+                for p in self.get_periods(source_id)
+            ]
+        return payload
+
+    @cached_by_source()
+    def get_periods(self, source_id: int) -> list[dict[str, Any]]:
+        """Periods (days) and reference epochs (days since J2010) for folding.
+
+        Orbital solutions (NSS, RVS two-body) also carry Keplerian elements,
+        used to overlay model RV curves.
+        """
+        periods: list[dict[str, Any]] = []
+
+        def add(label, period, t0, model=None):
+            if period is None or not np.isfinite(period) or period <= 0:
+                return
+            periods.append(
+                {
+                    "id": f"p{len(periods)}",
+                    "label": label,
+                    "period": float(period),
+                    "t0": float(t0) if t0 is not None and np.isfinite(t0) else 0.0,
+                    "model": model,
+                }
+            )
+
+        orbit_cols = [
+            "period", "t_periastron", "eccentricity", "arg_periastron",
+            "semi_amplitude_primary", "center_of_mass_velocity",
+        ]  # fmt: skip
+        nss = self._read(
+            "NssTwoBodyOrbit",
+            source_id,
+            [*orbit_cols, "solution_type", "semi_amplitude_secondary"],
+        )
+        for r in nss.to_pylist() if nss is not None else []:
+            add(f"NSS {r['solution_type']} orbit", r["period"],
+                _tp(r["t_periastron"]), _kepler_model(r))  # fmt: skip
+        lia = self._read("RvsTwoBodyOrbit", source_id, orbit_cols)
+        for r in lia.to_pylist() if lia is not None else []:
+            add(
+                "RVS two-body orbit (LIA)",
+                r["period"],
+                _tp(r["t_periastron"]),
+                _kepler_model(r),
+            )
+
+        eb = self._read_one(
+            "VariEclipsingBinary", source_id, ["frequency", "reference_time"]
+        )
+        if eb and eb["frequency"]:
+            add("Eclipsing binary", 1.0 / eb["frequency"], eb["reference_time"])
+        for table, name in (("VariRrlyrae", "RR Lyrae"), ("VariCepheid", "Cepheid")):
+            row = self._read_one(table, source_id, ["pf", "p1_o", "epoch_g"])
+            if row:
+                if row["pf"]:
+                    add(f"{name} (fundamental)", row["pf"], row["epoch_g"])
+                elif row["p1_o"]:
+                    add(f"{name} (first overtone)", row["p1_o"], row["epoch_g"])
+        lpv = self._read_one(
+            "VariLongPeriodVariable",
+            source_id,
+            ["model_phot_frequency", "model_reference_time"],
+        )
+        if lpv and lpv["model_phot_frequency"]:
+            add(
+                "Long-period variable",
+                1.0 / lpv["model_phot_frequency"],
+                lpv["model_reference_time"],
+            )
+        rot = self._read_one(
+            "VariRotationModulation", source_id, ["best_rotation_period"]
+        )
+        if rot:
+            add("Rotation", rot["best_rotation_period"], 0.0)
+        return periods
 
     def _epoch_photometry(self, source_id: int) -> dict[str, Any] | None:
         bands = ("g", "bp", "rp")
@@ -502,7 +594,12 @@ class DR4Release(Release):
 
         if not n_transits:
             return None
-        if not series:
+        if series:
+            t_all = np.concatenate([np.array(s["x"], dtype=float) for s in series])
+            series += self._rv_model_series(
+                source_id, np.nanmin(t_all), np.nanmax(t_all)
+            )
+        if not any(s.get("mode") != "lines" for s in series):
             # Transits exist but none yields an RV (typically faint stars):
             # say so instead of silently hiding the plot.
             return {
@@ -513,7 +610,7 @@ class DR4Release(Release):
             }
         return {
             "kind": CAP_EPOCH_RV,
-            "n_points": sum(len(s["x"]) for s in series),
+            "n_points": sum(len(s["x"]) for s in series if s.get("mode") != "lines"),
             "panels": [
                 {
                     "title": "Epoch radial velocities",
@@ -525,6 +622,43 @@ class DR4Release(Release):
             ],
             "note": "Flagged (hidden by default): invalid RV or nonzero outlier status.",
         }
+
+    def _rv_model_series(
+        self, source_id: int, t_min: float, t_max: float
+    ) -> list[dict[str, Any]]:
+        """Model RV curves for each Keplerian solution, in time and in phase."""
+        out = []
+        for p in self.get_periods(source_id):
+            m = p["model"]
+            if m is None:
+                continue
+            P, t0 = p["period"], p["t0"]
+            n = int(np.clip((t_max - t_min) / P * 60, 400, 4000))
+            t = np.linspace(
+                t_min - 0.02 * (t_max - t_min), t_max + 0.02 * (t_max - t_min), n
+            )
+            phase = np.linspace(0, 1, 300)
+            comps = [("primary", m["K1"], m["omega"])]
+            if m.get("K2"):
+                comps.append(("secondary", m["K2"], m["omega"] + 180.0))
+            for comp, K, omega in comps:
+
+                def curve(tt, K=K, omega=omega):
+                    return science.kepler_rv(tt, P, t0, m["e"], omega, K, m["gamma"])
+
+                name = p["label"] + (f" ({comp})" if len(comps) > 1 else "")
+                out.append(
+                    {
+                        "name": name,
+                        "mode": "lines",
+                        "period_id": p["id"],
+                        "x": _round_list(t, 4),
+                        "y": _round_list(curve(t), 3),
+                        "phase_x": _round_list(phase, 4),
+                        "phase_y": _round_list(curve(t0 + phase * P), 3),
+                    }
+                )
+        return out
 
     def _epoch_astrometry(self, source_id: int) -> dict[str, Any] | None:
         src = self.get_source(source_id)
@@ -694,3 +828,24 @@ def _rv_series(name: str, t, rv, err, flagged) -> list[dict[str, Any]]:
             "flagged": np.asarray(flagged, dtype=bool)[ok].tolist(),
         }
     ]
+
+
+def _tp(t_periastron: float | None) -> float | None:
+    """NSS/LIA periastron epoch (days from J2017.5) → days since J2010.0."""
+    return None if t_periastron is None else t_periastron + T_PERIASTRON_OFFSET_DAYS
+
+
+def _kepler_model(r: dict[str, Any]) -> dict[str, float] | None:
+    """Keplerian RV elements from a solution row, or None if incomplete."""
+    keys = ("period", "t_periastron", "eccentricity", "arg_periastron",
+            "semi_amplitude_primary", "center_of_mass_velocity")  # fmt: skip
+    if any(r.get(k) is None or not np.isfinite(r[k]) for k in keys):
+        return None
+    k2 = r.get("semi_amplitude_secondary")
+    return {
+        "e": float(r["eccentricity"]),
+        "omega": float(r["arg_periastron"]),
+        "K1": float(r["semi_amplitude_primary"]),
+        "K2": float(k2) if k2 is not None and np.isfinite(k2) else None,
+        "gamma": float(r["center_of_mass_velocity"]),
+    }

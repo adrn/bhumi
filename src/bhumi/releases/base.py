@@ -191,17 +191,28 @@ class Release(ABC):
 
             {
                 "kind": "epoch_phot",
-                "n_points": int,
+                "n_points": int,              # data points (not model samples)
                 "panels": [
                     {
                         "title": str, "x_label": str, "y_label": str,
                         "invert_y": bool,
+                        "time_axis": bool,    # x is time → can be phase-folded
                         "series": [
+                            # data
                             {"name": "G", "x": [...], "y": [...],
                              "y_err": [...] | None, "flagged": [bool] | None},
+                            # model curve (e.g. Keplerian RV), drawn as a line
+                            {"name": str, "mode": "lines", "period_id": str,
+                             "x": [...], "y": [...],
+                             "phase_x": [...], "phase_y": [...]},
                         ],
                     },
                 ],
+                "periods": [                  # for phase-folding (optional)
+                    {"id": str, "label": str, "period": float,  # days
+                     "t0": float},             # days since J2010.0
+                ],
+                "note": str,                  # optional; may be the only content
             }
         """
         return None

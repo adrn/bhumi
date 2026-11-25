@@ -291,23 +291,96 @@ function seriesTraces(series, si) {
   return traces;
 }
 
+/** Phase in [0, 1) of each time for a given period and reference epoch. */
+function foldPhase(times, period, t0) {
+  return times.map((t) => (t === null ? null : ((((t - t0) / period) % 1) + 1) % 1));
+}
+
+const MODEL_COLORS = ["#ffd866", "#f0a0d0", "#a0e0ff"];
+
+/** Plotly traces for one panel, in time or folded on `fold` ({id, period, t0}). */
+function panelTraces(panel, fold) {
+  const folded = fold && panel.time_axis;
+  const traces = [];
+  let nModel = 0;
+  panel.series.forEach((s, si) => {
+    if (s.mode === "lines") {
+      // Model curve: in phase mode, only the one for the selected period
+      if (folded && s.period_id !== fold.id) return;
+      const k = nModel++;
+      traces.push({
+        x: folded ? s.phase_x : s.x,
+        y: folded ? s.phase_y : s.y,
+        mode: "lines",
+        type: "scattergl",
+        name: s.name,
+        line: {
+          color: MODEL_COLORS[k % MODEL_COLORS.length],
+          width: 1.5,
+          dash: s.name.includes("(secondary)") ? "dash" : "solid",
+        },
+        hoverinfo: "skip",
+        // In time mode, show the first model; others can be toggled on
+        visible: folded || k === 0 ? true : "legendonly",
+      });
+      return;
+    }
+    const x = folded ? foldPhase(s.x, fold.period, fold.t0) : s.x;
+    traces.push(...seriesTraces({ ...s, x }, si));
+  });
+  return traces;
+}
+
+function panelLayout(panel, fold, nTraces) {
+  const folded = fold && panel.time_axis;
+  const xLabel = folded ? `Phase (P = ${fold.period.toPrecision(6)} d, ${fold.label})` : panel.x_label;
+  const layout = baseLayout(panel.title || "", xLabel, panel.y_label, {
+    showlegend: nTraces > 1,
+    legend: { orientation: "h", x: 0, y: 1.12, bgcolor: "rgba(0,0,0,0)" },
+  });
+  if (folded) layout.xaxis.range = [0, 1];
+  if (panel.invert_y) layout.yaxis.autorange = "reversed";
+  return layout;
+}
+
 function renderTimeseries(block, payload) {
   const panelsEl = block.querySelector(".timeseries-panels");
   panelsEl.innerHTML = "";
 
-  payload.panels.forEach((panel) => {
+  // Period selector, if any period is known and a panel has a time axis
+  const periods = payload.periods || [];
+  let fold = null;
+  if (periods.length && payload.panels.some((p) => p.time_axis)) {
+    const label = document.createElement("label");
+    label.className = "fold-control";
+    label.textContent = "View: ";
+    const select = document.createElement("select");
+    select.appendChild(new Option("Time", ""));
+    periods.forEach((p) => {
+      select.appendChild(new Option(`Phase — ${p.label} (P = ${p.period.toPrecision(6)} d)`, p.id));
+    });
+    select.addEventListener("change", () => {
+      fold = periods.find((p) => p.id === select.value) || null;
+      draw();
+    });
+    label.appendChild(select);
+    panelsEl.appendChild(label);
+  }
+
+  const divs = payload.panels.map(() => {
     const div = document.createElement("div");
     div.className = "plot-container";
     panelsEl.appendChild(div);
-
-    const traces = panel.series.flatMap((s, si) => seriesTraces(s, si));
-    const layout = baseLayout(panel.title || "", panel.x_label, panel.y_label, {
-      showlegend: panel.series.length > 1 || traces.length > 1,
-      legend: { orientation: "h", x: 0, y: 1.12, bgcolor: "rgba(0,0,0,0)" },
-    });
-    if (panel.invert_y) layout.yaxis.autorange = "reversed";
-    Plotly.newPlot(div, traces, layout, { responsive: true });
+    return div;
   });
+
+  function draw() {
+    payload.panels.forEach((panel, i) => {
+      const traces = panelTraces(panel, fold);
+      Plotly.react(divs[i], traces, panelLayout(panel, fold, traces.length), { responsive: true });
+    });
+  }
+  draw();
 
   if (payload.note) {
     const p = document.createElement("p");

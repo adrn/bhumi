@@ -505,3 +505,38 @@ def cmd_from_arrays(
         "target_abs_g": float(abs_g[target_idx]),
         "n_stars": len(abs_g),
     }
+
+
+# ---------------------------------------------------------------------------
+# Keplerian radial-velocity model
+# ---------------------------------------------------------------------------
+
+
+def kepler_rv(
+    t: np.ndarray,
+    period: float,
+    t_periastron: float,
+    eccentricity: float,
+    arg_periastron_deg: float,
+    semi_amplitude: float,
+    gamma: float,
+) -> np.ndarray:
+    """Radial velocity of a Keplerian orbit.
+
+    ``v = gamma + K [cos(nu + omega) + e cos(omega)]`` with true anomaly ``nu``
+    from mean anomaly ``M = 2π (t − t_periastron) / P``. Times share one
+    zero-point (callers convert). For the secondary of an SB2, pass its own
+    semi-amplitude and ``arg_periastron + 180``.
+    """
+    t = np.asarray(t, dtype=float)
+    e = float(eccentricity)
+    M = np.mod(2 * np.pi * (t - t_periastron) / period, 2 * np.pi)
+    E = M.copy()
+    for _ in range(100):  # Newton iterations on Kepler's equation
+        dE = (E - e * np.sin(E) - M) / (1 - e * np.cos(E))
+        E -= dE
+        if np.all(np.abs(dE) < 1e-10):
+            break
+    nu = 2 * np.arctan2(np.sqrt(1 + e) * np.sin(E / 2), np.sqrt(1 - e) * np.cos(E / 2))
+    w = np.deg2rad(arg_periastron_deg)
+    return gamma + semi_amplitude * (np.cos(nu + w) + e * np.cos(w))
