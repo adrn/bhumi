@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bhumi.config import Settings
 from bhumi.releases.base import Release
-from bhumi.vac import ValueAddedCatalogs
+from bhumi.vac import ActionsCatalog, ValueAddedCatalogs
 
 
 def build_releases(settings: Settings) -> dict[str, Release]:
@@ -15,7 +15,11 @@ def build_releases(settings: Settings) -> dict[str, Release]:
     if "dr4" in settings.releases:
         from bhumi.releases.dr4 import DR4Release
 
-        dr4 = DR4Release(settings.dr4_root, vac=vac)
+        dr4 = DR4Release(
+            settings.dr4_root,
+            vac=vac,
+            actions=ActionsCatalog(settings.dr4_actions_catalog),
+        )
     for name in settings.releases:
         if name == "dr3":
             from bhumi.releases.dr3 import DR3Release

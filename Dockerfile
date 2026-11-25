@@ -1,20 +1,30 @@
 FROM python:3.12-slim
 
-# Install uv
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+# Install uv (pinned; bump deliberately)
+COPY --from=ghcr.io/astral-sh/uv:0.13.3 /uv /usr/local/bin/uv
 
 USER 524104
 WORKDIR /app
-ENV HOME=/app
+ENV HOME=/app \
+    UV_LINK_MODE=copy
 
 COPY . .
-RUN uv sync --no-dev
+# Runtime dependencies only (no dev/test groups), exactly as locked
+RUN uv sync --locked --no-default-groups
+
+# Run from the venv directly: `uv run` would re-sync and add default groups
+ENV PATH="/app/.venv/bin:$PATH"
 
 EXPOSE 8000
 
-# Data paths are configured at runtime via environment variables:
-#   BHUMI_GAIA_DATA_ROOT   (default: /mnt/ceph/users/gaia/dr3/hdf5)
-#   BHUMI_ANDRAE_CATALOG   (default: /mnt/home/apricewhelan/data/Gaia/vac/Andrae2023/table_1_catwise.fits)
-#   BHUMI_ZHANG_CATALOG    (default: /mnt/home/apricewhelan/data/Gaia/vac/Zhang2023/stellar_params_catalog_joined.h5)
+# Configuration via environment variables (see README "Configuration"):
+#   BHUMI_RELEASES         enabled releases, e.g. "dr3,dr4"          (default: dr3)
+#   BHUMI_DEFAULT_RELEASE  release that "/" redirects to             (default: latest enabled)
+#   BHUMI_DR3_ROOT         DR3 HDF5 root   (default: /mnt/ceph/users/gaia/dr3/hdf5)
+#   BHUMI_DR4_ROOT         DR4 parquet root (default: /mnt/ceph/users/gaia/dr4)
+#   BHUMI_ANDRAE_CATALOG   Andrae+2023 sorted HDF5 catalog
+#   BHUMI_ZHANG_CATALOG    Zhang, Green & Rix 2023 sorted HDF5 catalog
+#   BHUMI_DR4_ACTIONS_CATALOG  DR4 orbital-actions catalog (optional)
+# The data directories must be mounted into the container at these paths.
 
-CMD ["uv", "run", "uvicorn", "bhumi.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "bhumi.app:app", "--host", "0.0.0.0", "--port", "8000"]

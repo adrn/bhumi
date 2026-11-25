@@ -127,26 +127,29 @@ wheels = [
 name = "bhumi"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["dev", "test"]
 dependencies = [
     { name = "astropy" },
     { name = "astroquery" },
     { name = "fastapi" },
     { name = "gala" },
     { name = "h5py" },
-    { name = "ipykernel" },
     { name = "jinja2" },
-    { name = "matplotlib" },
     { name = "nbformat" },
     { name = "numpy" },
-    { name = "pre-commit" },
     { name = "pyarrow" },
-    { name = "ruff" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "ipykernel" },
+    { name = "pre-commit" },
+    { name = "ruff" },
+]
+test = [
     { name = "httpx" },
+    { name = "matplotlib" },
     { name = "pytest" },
 ]
 
@@ -157,20 +160,22 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "gala", specifier = ">=1.11.0" },
     { name = "h5py", specifier = ">=3.10" },
-    { name = "ipykernel", specifier = ">=7.2.0" },
     { name = "jinja2", specifier = ">=3.1" },
-    { name = "matplotlib", specifier = ">=3.10.8" },
     { name = "nbformat", specifier = ">=5.9" },
     { name = "numpy", specifier = ">=1.26" },
-    { name = "pre-commit", specifier = ">=4.5.1" },
     { name = "pyarrow", specifier = ">=26.0.1" },
-    { name = "ruff", specifier = ">=0.15.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "ipykernel", specifier = ">=7.2.0" },
+    { name = "pre-commit", specifier = ">=4.5.1" },
+    { name = "ruff", specifier = ">=0.15.0" },
+]
+test = [
     { name = "httpx", specifier = ">=0.28.1" },
+    { name = "matplotlib", specifier = ">=3.10.8" },
     { name = "pytest", specifier = ">=9.2.0" },
 ]
 
@@ -610,7 +615,7 @@ wheels = [
 
 [[package]]
 name = "gala"
-version = "1.11.0"
+version = "1.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "astropy" },
@@ -619,17 +624,14 @@ dependencies = [
     { name = "pyyaml" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b5/c0/4e02bf1e2a3ad5174d18f79040d02581bf16af9f7878d99ea19d2971cd1b/gala-1.11.0.tar.gz", hash = "sha256:712118af4b78e1793e00e80559b2a705227fbef4a60f661fc67d8cce8fa10a8b", size = 4987496, upload-time = "2025-12-11T04:11:18.659Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bd/30/bfa24e92a330c514080265a5d8132e5abce83425557e423e1cfceb5b8294/gala-1.12.0.tar.gz", hash = "sha256:68d80d4ffbe296e9c8656e130cb4ec3698e28319d08ef512d344bce4d9983c50", size = 5133460, upload-time = "2026-09-27T22:30:22.411Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8c/f1/dcdaa0aef6587ddc09386194acfd6f578d38c7fd2d2333b79031ca0d9356/gala-1.11.0-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:150ac696a21e03d0d44425cec44f59aa67e31525ea6bada71aed2638141722b1", size = 6375467, upload-time = "2025-12-11T04:10:58.228Z" },
-    { url = "https://files.pythonhosted.org/packages/38/06/f250682edc1279c862acc397a237a8394fe09b417bddc849c85811c15c37/gala-1.11.0-cp312-cp312-macosx_15_0_x86_64.whl", hash = "sha256:867389ae1dbd62c6c86e56e0ae84d3d22630bf6482dd1658bf8a84e74741c82c", size = 2318257, upload-time = "2025-12-11T04:10:59.786Z" },
-    { url = "https://files.pythonhosted.org/packages/fd/0e/ce783833976251ad9b6927f2e62ebc0af5dc46aeab175faac651858a3b30/gala-1.11.0-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1937f0236d21d54a905e07f761405df3f532fb621abcf9f6df2141b85ad52f2e", size = 14357140, upload-time = "2025-12-11T04:11:01.981Z" },
-    { url = "https://files.pythonhosted.org/packages/b3/1f/0dd59cdc778b02964b560fcc099442fe68d7a95da599c72de0afb13f8e77/gala-1.11.0-cp313-cp313-macosx_15_0_arm64.whl", hash = "sha256:7c7ca84a7759feb46ee0323ef7fb84f18346b62e408af94d33f66fc28bfe3ae2", size = 6363343, upload-time = "2025-12-11T04:11:04.305Z" },
-    { url = "https://files.pythonhosted.org/packages/56/52/6673e2ae90fe482352ad9d9bd0832b472b60c39498457c14e5fd20ca1204/gala-1.11.0-cp313-cp313-macosx_15_0_x86_64.whl", hash = "sha256:40a8c3480b78e2f8c9ab36b01a5a82465ea082d28c30bdf804fdc879ee21ee7d", size = 2305471, upload-time = "2025-12-11T04:11:06.193Z" },
-    { url = "https://files.pythonhosted.org/packages/36/4c/4688dcc4c425af112c27d08fc4d23a613e879df6cdb1b4a18c9e9b4303e3/gala-1.11.0-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:db10da64df7705b8c05da7c19be8afa3ad847dbb339dc23779dd0d38c5f0836e", size = 14331303, upload-time = "2025-12-11T04:11:08.725Z" },
-    { url = "https://files.pythonhosted.org/packages/65/ee/9d8db69f095fcaf75c69425ff3b5bfac90b850acf923c9256a847e4e8799/gala-1.11.0-cp314-cp314-macosx_15_0_arm64.whl", hash = "sha256:4ee75126dc04d75414ccdc56d2986d263a213dec4b33051d9270a3e27a133ecf", size = 6433461, upload-time = "2025-12-11T04:11:11.874Z" },
-    { url = "https://files.pythonhosted.org/packages/e0/0c/325ecc94ccb5c3c9a749d8e2b046f5621021fbdefbf474be14da5c1bb12a/gala-1.11.0-cp314-cp314-macosx_15_0_x86_64.whl", hash = "sha256:72e475684d2f895f117af6ffd2a888efb85fdfa46c3733451467ef7d32c63235", size = 2309252, upload-time = "2025-12-11T04:11:13.614Z" },
-    { url = "https://files.pythonhosted.org/packages/36/75/491210f6f2f3ebe693d3561ee5018c6caa816371e49d53cb7431b0c3fed8/gala-1.11.0-cp314-cp314-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8fe707e1e61480866bb2fa7547192bdd0129d6fae73f383c42d2b06b02979e3a", size = 14236017, upload-time = "2025-12-11T04:11:15.88Z" },
+    { url = "https://files.pythonhosted.org/packages/40/02/93d3a6e39e9d44b3df9fa5d8b27edd55f29f224193b3f0c81354645510d1/gala-1.12.0-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:3b803380ac84ae1455d96a98f2a4ca56002c48d1c3fda24b541558a286d8cf26", size = 3218900, upload-time = "2026-09-27T22:30:09.897Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/88/5123d737a51013e56fda6a019f41be7483ed5188156fc4898c18fa5c3503/gala-1.12.0-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cc5f0cf3bc63a966a3c130b93f6c05026271fe7178492a02c6266c243b5fc2f0", size = 15044187, upload-time = "2026-09-27T22:30:12.124Z" },
+    { url = "https://files.pythonhosted.org/packages/80/d2/028eb1b82269474589d4446a6441cd2b1d962269612530f0a21982fb11c3/gala-1.12.0-cp313-cp313-macosx_15_0_arm64.whl", hash = "sha256:d06991dc35b51762b03579788fd3d9feb6e8da71b757f4a5e5555bdeccf5f1f0", size = 3218444, upload-time = "2026-09-27T22:30:14.475Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/16/4cbd2559f32deb61137b8ddcec572f6bbedafd62bb61f5d810b23c23c131/gala-1.12.0-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9fb950df0805657b58a9c1639c42e1c4c326e4694792f287c52e313f75778202", size = 14981677, upload-time = "2026-09-27T22:30:16.367Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/23/bf26c417f8dabe8117ab1e9ffbe206e5c7401688775b9a4dd13b0ca684f6/gala-1.12.0-cp314-cp314-macosx_15_0_arm64.whl", hash = "sha256:ed0ced75657915368fb3c8b2549dec4431e61ec8454304847b7ed90152fc2784", size = 3232062, upload-time = "2026-09-27T22:30:18.547Z" },
+    { url = "https://files.pythonhosted.org/packages/ee/9e/07ec09b980e7919bf8594197947f5301d79291dcd820729b8896fc5d9939/gala-1.12.0-cp314-cp314-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2c3fc4c7ce779389ee1376d2324504a38f054911bebbc7879b13041ca6761d08", size = 14874583, upload-time = "2026-09-27T22:30:20.252Z" },
 ]
 
 [[package]]

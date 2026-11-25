@@ -31,6 +31,7 @@ from markupsafe import Markup
 
 from bhumi import gspspec, science
 from bhumi.releases.base import (
+    CAP_ACTIONS,
     CAP_ASTRO_PARAMS,
     CAP_CROSSMATCH,
     CAP_EPOCH_ASTROM,
@@ -48,7 +49,7 @@ from bhumi.releases.base import (
     to_python,
 )
 from bhumi.storage.parquet_table import ParquetTable
-from bhumi.vac import ValueAddedCatalogs
+from bhumi.vac import ActionsCatalog, ValueAddedCatalogs
 
 logger = logging.getLogger(__name__)
 
@@ -159,9 +160,19 @@ class DR4Release(Release):
         }
     )
 
-    def __init__(self, root: Path, vac: ValueAddedCatalogs | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        vac: ValueAddedCatalogs | None = None,
+        actions: ActionsCatalog | None = None,
+    ) -> None:
         super().__init__(vac=vac)
         self.root = Path(root)
+        # Orbital actions are looked up from a planned value-added catalog
+        # (TODO.md); the capability is on only when one is configured.
+        self.actions = actions
+        if actions is not None and actions.path is not None:
+            self.capabilities = type(self).capabilities | {CAP_ACTIONS}
 
     @cached_property
     def tables(self) -> dict[str, ParquetTable]:
@@ -325,6 +336,9 @@ class DR4Release(Release):
             if row:
                 values.update({k: to_python(v) for k, v in row.items()})
         return gspspec.build_rvs_params(values) if values else None
+
+    def get_actions(self, source_id: int) -> dict[str, Any] | None:
+        return self.actions.lookup(source_id) if self.actions else None
 
     def get_variability(self, source_id: int) -> dict[str, Any] | None:
         tbl = self._read(

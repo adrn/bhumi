@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 
 from bhumi import notebook, science
 from bhumi.releases.base import (
+    CAP_ACTIONS,
     CAP_NOTEBOOK,
     CAP_RVS,
     CAP_RVS_PARAMS,
@@ -245,7 +246,12 @@ def make_release_router(
 
         if orbit is None or galcen is None:
             raise HTTPException(status_code=404, detail="No 6D phase-space info")
-        return {"galactocentric": galcen, "orbit": orbit}
+        actions = (
+            _safe("Actions", source_id, release.get_actions, source_id)
+            if release.has(CAP_ACTIONS)
+            else None
+        )
+        return {"galactocentric": galcen, "orbit": orbit, "actions": actions}
 
     @router.get("/api/notebook/{source_id}")
     def api_notebook(source_id: int) -> Response:

@@ -126,3 +126,61 @@ class ValueAddedCatalogs:
         except Exception as e:
             logger.error("Zhang+2023 lookup failed for %d: %s", dr3_source_id, e)
             return None
+
+
+class ActionsCatalog:
+    """Orbital actions from a precomputed value-added catalog (lookup only).
+
+    Planned: a catalog of actions for all DR4 stars with RVs, computed once
+    the data are public (see TODO.md). Until it exists the web app shows no
+    actions. Expected format (adjust the class constants if it differs):
+
+    * HDF5 file with 1-D datasets of equal length
+    * ``source_id``: DR4 source_id, int64, sorted ascending
+    * ``J_R``, ``J_phi``, ``J_z``: actions in kpc km/s (J_phi = L_z)
+    * optional ``J_R_err``, ``J_phi_err``, ``J_z_err``
+
+    The actions should be computed in the app's Galactocentric frame and
+    potential (``bhumi.science.GALCEN_FRAME``, ``MW_POTENTIAL``) so they are
+    consistent with the orbits shown on the page.
+    """
+
+    KEY = "source_id"
+    # (dataset name, display label markup)
+    ACTIONS = [
+        ("J_R", "J<sub>R</sub>"),
+        ("J_phi", "J<sub>φ</sub> = L<sub>z</sub>"),
+        ("J_z", "J<sub>z</sub>"),
+    ]
+    UNIT = "kpc km/s"
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = Path(path) if path else None
+        self._file = _LazyH5(self.path) if self.path else None
+
+    @property
+    def available(self) -> bool:
+        return self._file is not None and self._file.available
+
+    def lookup(self, source_id: int) -> dict[str, Any] | None:
+        """Actions for one source as display rows, or None if absent."""
+        if not self.available:
+            return None
+        try:
+            f = self._file.get()
+            pos = find_in_sorted_dataset(f[self.KEY], source_id)
+            if pos is None:
+                return None
+            rows = []
+            for name, label in self.ACTIONS:
+                if name not in f:
+                    continue
+                value = _clean(f[name][pos])
+                if value is None:
+                    continue
+                err = _clean(f[f"{name}_err"][pos]) if f"{name}_err" in f else None
+                rows.append({"key": name, "label": label, "value": value, "error": err})
+            return {"rows": rows, "unit": self.UNIT} if rows else None
+        except Exception as e:
+            logger.error("Actions lookup failed for %d: %s", source_id, e)
+            return None

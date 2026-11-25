@@ -7,6 +7,8 @@ Environment variables:
     BHUMI_DR4_ROOT         Gaia DR4 parquet root (default: /mnt/ceph/users/gaia/dr4).
     BHUMI_ANDRAE_CATALOG   Andrae+2023 catalog (sorted HDF5).
     BHUMI_ZHANG_CATALOG    Zhang, Green & Rix 2023 catalog (sorted HDF5).
+    BHUMI_DR4_ACTIONS_CATALOG  DR4 orbital-actions catalog (sorted HDF5; optional,
+                           see bhumi.vac.ActionsCatalog). Unset → no actions.
 
 BHUMI_GAIA_DATA_ROOT is accepted as a legacy alias for BHUMI_DR3_ROOT.
 """
@@ -37,6 +39,7 @@ class Settings:
     dr4_root: Path = Path(_DEFAULT_DR4_ROOT)
     andrae_catalog: Path = Path(_DEFAULT_ANDRAE)
     zhang_catalog: Path = Path(_DEFAULT_ZHANG)
+    dr4_actions_catalog: Path | None = None
 
     def __post_init__(self) -> None:
         if not self.releases:
@@ -75,4 +78,9 @@ class Settings:
             dr4_root=Path(env.get("BHUMI_DR4_ROOT", _DEFAULT_DR4_ROOT)),
             andrae_catalog=Path(env.get("BHUMI_ANDRAE_CATALOG", _DEFAULT_ANDRAE)),
             zhang_catalog=Path(env.get("BHUMI_ZHANG_CATALOG", _DEFAULT_ZHANG)),
+            dr4_actions_catalog=(
+                Path(env["BHUMI_DR4_ACTIONS_CATALOG"])
+                if env.get("BHUMI_DR4_ACTIONS_CATALOG")
+                else None
+            ),
         )

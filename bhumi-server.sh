@@ -166,14 +166,18 @@ Commands:
   logs       Show recent logs (use -f to follow)
 
 Environment variables:
-  BHUMI_HOST   Host to bind to (default: 0.0.0.0)
-  BHUMI_PORT   Port to listen on (default: 8000)
+  BHUMI_HOST             Host to bind to (default: 0.0.0.0)
+  BHUMI_PORT             Port to listen on (default: 8000)
+  BHUMI_RELEASES         Enabled data releases, e.g. "dr3,dr4" (default: dr3)
+  BHUMI_DEFAULT_RELEASE  Release that "/" redirects to (default: latest enabled)
+  (data-path variables are listed in the README)
 
 Examples:
   $0 start
   $0 status
   $0 logs -f
   BHUMI_PORT=9000 $0 start
+  BHUMI_RELEASES=dr3,dr4 $0 restart
 EOF
         exit 1
         ;;

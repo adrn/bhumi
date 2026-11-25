@@ -666,6 +666,16 @@ async function loadKinematics() {
 // Orbit
 // ---------------------------------------------------------------------------
 
+/** Table rows for orbital actions ({rows, unit} from the API), or []. */
+function actionRows(actions) {
+  if (!actions || !actions.rows) return [];
+  return actions.rows.map((r) => {
+    const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toPrecision(3));
+    const err = r.error !== null && r.error !== undefined ? ` ± ${fmt(r.error)}` : "";
+    return [r.label, `${fmt(r.value)}${err} ${actions.unit}`];
+  });
+}
+
 async function loadOrbit() {
   if (!HAS_6D) return;
 
@@ -779,6 +789,8 @@ async function loadOrbit() {
     ["Apocenter", `${op.apocenter_kpc} kpc`],
     ["Eccentricity", `${op.eccentricity}`],
     ["z<sub>max</sub>", `${op.zmax_kpc} kpc`],
+    // Orbital actions, looked up from a value-added catalog when available
+    ...actionRows(data.actions),
   ]);
 }
 

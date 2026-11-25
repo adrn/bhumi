@@ -1,23 +1,20 @@
 [project]
 name = "bhumi"
 version = "0.1.0"
+description = "Web viewer for Gaia data releases (DR3, DR4) served from local mirrors"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
 dependencies = [
     "astropy>=6.0",
-    "fastapi>=0.115",
     "astroquery>=0.4.7",
+    "fastapi>=0.115",
     "gala>=1.11.0",
     "h5py>=3.10",
-    "ipykernel>=7.2.0",
     "jinja2>=3.1",
-    "matplotlib>=3.10.8",
     "nbformat>=5.9",
     "numpy>=1.26",
-    "pre-commit>=4.5.1",
-    "ruff>=0.15.0",
-    "uvicorn[standard]>=0.30",
     "pyarrow>=26.0.1",
+    "uvicorn[standard]>=0.30",
 ]
 
 [build-system]
@@ -29,6 +26,19 @@ packages = ["src/bhumi"]
 
 [dependency-groups]
 dev = [
+    "ipykernel>=7.2.0",
+    "pre-commit>=4.5.1",
+    "ruff>=0.15.0",
+]
+test = [
     "httpx>=0.28.1",
+    "matplotlib>=3.10.8",  # tests execute the generated notebooks
     "pytest>=9.2.0",
 ]
+
+[tool.uv]
+default-groups = ["dev", "test"]
+
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

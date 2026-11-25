@@ -40,6 +40,7 @@ CAP_EPOCH_PHOT = "epoch_phot"  # time series: epoch photometry
 CAP_EPOCH_RV = "epoch_rv"  # time series: epoch radial velocities
 CAP_EPOCH_ASTROM = "epoch_astrom"  # time series: epoch astrometry
 CAP_NOTEBOOK = "notebook"  # downloadable reproduction notebook
+CAP_ACTIONS = "actions"  # orbital actions from a value-added catalog
 
 TIMESERIES_KINDS = (CAP_EPOCH_PHOT, CAP_EPOCH_RV, CAP_EPOCH_ASTROM)
 RANDOM_KINDS = ("any", "spectra", "orbit")
@@ -165,6 +166,10 @@ class Release(ABC):
 
     def get_nss_orbit(self, source_id: int) -> dict[str, Any] | None:
         """``nss_solution_type``, ``period``, ``eccentricity``, ``semi_amplitude_primary``."""
+        return None
+
+    def get_actions(self, source_id: int) -> dict[str, Any] | None:
+        """Orbital actions from a precomputed catalog (``vac.ActionsCatalog``)."""
         return None
 
     def get_crossmatch(self, source_id: int) -> dict[str, Any] | None:

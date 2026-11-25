@@ -1,20 +1,36 @@
 # Bhumi
 
-A web viewer for Gaia (currently [DR3](https://www.cosmos.esa.int/web/gaia/dr3)) data,
-designed to run on a machine with local access to the full Gaia data from a given
-release stored as HDF5 files.
+A web viewer for [Gaia](https://www.cosmos.esa.int/web/gaia) data releases,
+designed to run on a machine with local access to full release mirrors. It
+currently serves [DR3](https://www.cosmos.esa.int/web/gaia/dr3) (HEALPix-chunked
+HDF5 files) and DR4 (the region-partitioned parquet bulk download), side by
+side.
 
-Enter any Gaia DR3 `source_id` and get a summary page of the Gaia data, with
-additional derived quantities and an orbital analysis if full 6D phase-space
-information is available. The orbit is computed on the fly with
-[gala](https://gala.adrian.pw/)
+Enter a `source_id` and get a summary page: astrometry and photometry with
+derived quantities, a color–magnitude diagram, spectra, pipeline and RVS
+(GSP-Spec) stellar parameters and abundances, value-added catalogs,
+variability and binarity, Galactic kinematics and an orbit (when full 6D
+phase-space information with parallax S/N > 5 exists), and — for DR4 — epoch
+photometry, radial velocities, and astrometry, with phase-folding and orbit
+model overlays. Each page links to its counterpart in the other release and
+offers a downloadable notebook that reproduces it.
 
-Every source page has a shareable URL (`?source_id=...`).
+## URLs
+
+Each release is served under its own path; pages are shareable:
+
+| URL                       | What                                        |
+| ------------------------- | ------------------------------------------- |
+| `/dr3/`, `/dr4/`          | Landing page for a release                  |
+| `/dr4/?source_id=<id>`    | Source page                                 |
+| `/dr4/api/...`            | JSON API used by the page (`/docs` for all) |
+| `/`, `/?source_id=<id>`   | Redirect to the default release             |
+| `/api/...` (un-prefixed)  | Redirect to the default release's API       |
 
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/) for package management
-- Local access to Gaia (DR3) HDF5 files
+- Local access to the Gaia release mirrors you enable (see below)
 
 ## Installation
 
@@ -24,57 +40,77 @@ cd bhumi
 uv sync
 ```
 
-## Precompute static data
+## Configuration
 
-To recompute the velocity density maps used in the Toomre and sausage diagrams:
+Settings are read from environment variables:
+
+| Variable                | Meaning                                    | Default                              |
+| ----------------------- | ------------------------------------------ | ------------------------------------ |
+| `BHUMI_RELEASES`        | Comma-separated enabled releases           | `dr3`                                |
+| `BHUMI_DEFAULT_RELEASE` | Release that `/` redirects to              | latest enabled release               |
+| `BHUMI_DR3_ROOT`        | DR3 HDF5 root (alias `BHUMI_GAIA_DATA_ROOT`) | `/mnt/ceph/users/gaia/dr3/hdf5`    |
+| `BHUMI_DR4_ROOT`        | DR4 parquet root                           | `/mnt/ceph/users/gaia/dr4`           |
+| `BHUMI_ANDRAE_CATALOG`  | Andrae+2023 catalog (HDF5, sorted by id)   | see `src/bhumi/config.py`            |
+| `BHUMI_ZHANG_CATALOG`   | Zhang+2023 catalog (HDF5, sorted by id)    | see `src/bhumi/config.py`            |
+| `BHUMI_DR4_ACTIONS_CATALOG` | DR4 orbital-actions catalog (optional; see `TODO.md`) | unset (no actions shown) |
+
+For example, to serve both releases with `/` pointing to DR4:
 
 ```sh
-uv run python scripts/precompute_toomre_density.py
+export BHUMI_RELEASES=dr3,dr4
 ```
-
-To recompute the color–magnitude diagram background density:
-
-```sh
-uv run python scripts/precompute_cmd_density.py
-```
-
-These scripts iterate all GaiaSource HDF5 files and write precomputed density
-JSON files into `src/bhumi/static/`. The plots still render without these files,
-but the density backgrounds will be missing.
 
 ## Usage
 
 ### Quick start (foreground)
 
 ```sh
-uv run uvicorn bhumi.app:app --reload --host 0.0.0.0 --port 8000
+BHUMI_RELEASES=dr3,dr4 uv run uvicorn bhumi.app:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Then open `http://localhost:8000` in your browser.
+Then open `http://localhost:8000` in your browser (through an SSH tunnel if
+the server runs on a remote machine: `ssh -L 8000:localhost:8000 <host>`).
 
 ### Server management script
 
-A management script is provided for running the server as a background process:
+A management script runs the server as a background process (it reads the
+same environment variables):
 
 ```sh
-# Start the server in the background
-./bhumi-server.sh start
-
-# Check if the server is running
-./bhumi-server.sh status
-
-# View recent logs
-./bhumi-server.sh logs
-
-# Follow the log stream
-./bhumi-server.sh logs -f
-
-# Restart the server
+./bhumi-server.sh start      # start in the background
+./bhumi-server.sh status     # check if it is running
+./bhumi-server.sh logs -f    # follow the log
 ./bhumi-server.sh restart
-
-# Stop the server
 ./bhumi-server.sh stop
 ```
+
+### Docker
+
+The image installs only runtime dependencies; mount the data directories at
+the paths given by the environment variables above.
+
+## Precomputed background maps
+
+The color–magnitude and velocity (Toomre, v_r–v_φ) diagrams show a density
+background stored in `src/bhumi/static/<release>/`. To regenerate it (e.g.
+after changing the Galactocentric frame in `bhumi.science`):
+
+```sh
+uv run python scripts/precompute_densities.py --release dr4 --workers 8
+```
+
+By default the script reads an evenly spaced, sky-uniform sample of ~300 files
+per table (about a minute per map); `--sample-files 0` reads everything.
+
+## Development
+
+```sh
+uv run pytest          # tests use small synthetic DR3/DR4 mirrors
+uv run ruff check .
+uv run ruff format .
+```
+
+See `CLAUDE.md` for architecture notes and data conventions.
 
 ## License
 
