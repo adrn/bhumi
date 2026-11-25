@@ -255,6 +255,7 @@ def make_release_router(
         source = _get_source_or_404(source_id)
         enriched = science.compute_derived_quantities(source)
         nb_json = notebook.generate_notebook(
+            release,
             source_id,
             enriched,
             has_rvs=bool(source.get("has_rvs")),

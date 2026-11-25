@@ -255,7 +255,7 @@
 
         <h3>Color–Magnitude Diagram</h3>
         <div class="plot-wrapper">
-          <span class="plot-info">i<span class="plot-info-tooltip">Background density: all {{ release.label }} sources with parallax S/N &gt; 8 and valid BP/RP photometry (~130M stars). Colored points: stars near this source in the same data file, with parallax S/N &gt; 5.</span></span>
+          <span class="plot-info">i<span class="plot-info-tooltip">Background density: {{ release.label }} sources with parallax S/N &gt; 8 and BP/RP photometry. Colored points: stars near this source in the same data file, with parallax S/N &gt; 5.</span></span>
           <div id="cmd-plot" class="plot-container">
             <p class="loading">Loading CMD...</p>
           </div>
@@ -656,11 +656,11 @@
           <h3>Velocity Diagrams</h3>
           <div class="two-col-grid">
             <div class="plot-wrapper">
-              <span class="plot-info">i<span class="plot-info-tooltip">Background density: all {{ release.label }} sources with parallax S/N &gt; 5, valid radial velocity, and proper motions (~33M stars). Dashed circles show constant total velocity offsets (50, 100, 150 km/s) from the LSR.</span></span>
+              <span class="plot-info">i<span class="plot-info-tooltip">Background density: {{ release.label }} sources with parallax S/N &gt; 5, a radial velocity, and proper motions (a sky-uniform sample of the catalog). Dashed circles show constant total velocity offsets (50, 100, 150 km/s) from the LSR.</span></span>
               <div id="toomre-plot" class="plot-container"></div>
             </div>
             <div class="plot-wrapper">
-              <span class="plot-info">i<span class="plot-info-tooltip">Background density: all {{ release.label }} sources with parallax S/N &gt; 5, valid radial velocity, and proper motions (~33M stars). Spherical radial velocity vs. azimuthal velocity in Galactocentric coordinates.</span></span>
+              <span class="plot-info">i<span class="plot-info-tooltip">Background density: {{ release.label }} sources with parallax S/N &gt; 5, a radial velocity, and proper motions (a sky-uniform sample of the catalog). Spherical radial velocity vs. azimuthal velocity in Galactocentric coordinates.</span></span>
               <div id="sausage-plot" class="plot-container"></div>
             </div>
           </div>

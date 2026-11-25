@@ -36,6 +36,7 @@ from bhumi.releases.base import (
     CAP_EPOCH_ASTROM,
     CAP_EPOCH_PHOT,
     CAP_EPOCH_RV,
+    CAP_NOTEBOOK,
     CAP_NSS,
     CAP_RVS,
     CAP_RVS_PARAMS,
@@ -154,6 +155,7 @@ class DR4Release(Release):
             CAP_EPOCH_PHOT,
             CAP_EPOCH_RV,
             CAP_EPOCH_ASTROM,
+            CAP_NOTEBOOK,
         }
     )
 
