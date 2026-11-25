@@ -206,6 +206,7 @@ class DR4Release(Release):
 
     name = "dr4"
     label = "Gaia DR4"
+    release_page_url = "https://www.cosmos.esa.int/web/gaia/dr4"
     random_kinds = (*RANDOM_KINDS, "nss")
     capabilities = frozenset(
         {

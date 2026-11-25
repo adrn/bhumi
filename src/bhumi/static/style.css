@@ -63,7 +63,7 @@ body:has(.landing) {
 .subtitle {
   color: var(--text-dim);
   font-size: 1.1rem;
-  margin-bottom: 2.5rem;
+  margin-bottom: 1rem;
 }
 
 .search-form {
@@ -88,6 +88,34 @@ body:has(.landing) {
 
 .search-input:focus {
   border-color: var(--accent);
+}
+
+/* Smaller, narrower placeholder so the whole hint fits in the box */
+.search-input::placeholder {
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 500px) {
+  .landing {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+  .search-input {
+    padding-left: 0.6rem;
+    padding-right: 0.6rem;
+  }
+
+  .search-input::placeholder {
+    font-size: 0.7rem;
+  }
+
+  /* More specific than the base .search-btn rule, which comes later */
+  .search-form .search-btn {
+    padding-left: 0.9rem;
+    padding-right: 0.9rem;
+  }
 }
 
 .search-btn {
@@ -830,26 +858,41 @@ code.flags {
   user-select: all; /* one click selects the whole sentence */
 }
 
-.ack-copy {
-  flex: none;
-  background: transparent;
-  color: var(--accent);
-  border: 1px solid var(--accent);
-  border-radius: 4px;
-  padding: 0.15rem 0.6rem;
-  font: inherit;
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-
-.ack-copy:hover {
-  color: var(--accent-bright);
-  border-color: var(--accent-bright);
-}
 
 .ack-note {
   margin-top: 0.4rem;
   font-size: 0.75rem;
+}
+
+/* Landing page: what Bhumi is, and Gaia credit */
+.landing-intro {
+  max-width: 640px;
+  margin: 0 auto 1.75rem;
+  color: var(--text);
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.about-data {
+  max-width: 640px;
+  margin: 2.5rem auto 0;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  line-height: 1.6;
+  text-align: left;
+}
+
+.about-data h2 {
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--text);
+  margin-bottom: 0.4rem;
+}
+
+.about-links {
+  margin-top: 0.5rem;
 }
 
 /* Responsive */

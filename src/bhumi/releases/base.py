@@ -116,6 +116,7 @@ class Release(ABC):
     name: ClassVar[str]  # URL prefix, e.g. "dr3"
     label: ClassVar[str]  # display / SIMBAD name prefix, e.g. "Gaia DR3"
     capabilities: ClassVar[frozenset[str]]
+    release_page_url: ClassVar[str | None] = None  # ESA page for the release
     random_kinds: ClassVar[tuple[str, ...]] = RANDOM_KINDS
 
     def __init__(self, vac: ValueAddedCatalogs | None = None) -> None:

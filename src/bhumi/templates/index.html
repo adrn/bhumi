@@ -1,12 +1,23 @@
 {% extends "base.html" %}
 {% from "_macros.html" import release_switcher %}
 
-{% block title %}Bhumi — {{ release.label }} Source Inspector{% endblock %}
+{% block title %}Bhumi — interactive viewer for {{ release.label }} data{% endblock %}
 
 {% block body %}
 <div class="landing">
   <h1>Bhumi</h1>
-  <p class="subtitle">{{ release.label }} Source Inspector</p>
+  <p class="subtitle">An interactive viewer for {{ release.label }} data</p>
+  {% set measured = ["astrometry", "photometry", "spectra"] %}
+  {% if release.has("epoch_phot") %}{% set _ = measured.append("epoch data") %}{% endif %}
+  {% if release.has("nss") %}{% set _ = measured.append("binary-star solutions") %}{% endif %}
+  <p class="landing-intro">
+    Search for a {{ release.label }} source by its source ID, Gaia designation, or a
+    name. Each source page shows Gaia data for that object
+    ({{ measured[:-1] | join(", ") }}, and {{ measured[-1] }}) and, when possible,
+    additional metadata about its orbit in the Milky Way. Gaia is a
+    <a href="{{ gaia_links.mission }}" target="_blank" rel="noopener">European Space Agency mission</a>;
+    the data shown here come from a mirror at the Flatiron Institute.
+  </p>
   {{ release_switcher(release, release_links) }}
 
   <form action="{{ url_base }}/" method="get" class="search-form">
@@ -36,6 +47,25 @@
   {% if error %}
   <p class="error">{{ error }}</p>
   {% endif %}
+
+  <section class="about-data">
+    <h2>About the data</h2>
+    <p>
+      Gaia is a mission of the European Space Agency (ESA). Its data are processed by
+      the <a href="{{ gaia_links.dpac }}" target="_blank" rel="noopener">Gaia Data
+      Processing and Analysis Consortium (DPAC)</a> and published in the
+      <a href="{{ gaia_links.archive }}" target="_blank" rel="noopener">Gaia Archive</a>,
+      the authoritative source for Gaia data. Bhumi is an independent tool and not an
+      official ESA or DPAC product.
+    </p>
+    <p class="about-links">
+      <a href="{{ gaia_links.mission }}" target="_blank" rel="noopener">Gaia mission</a>
+      {% if release.release_page_url %}· <a href="{{ release.release_page_url }}" target="_blank" rel="noopener">{{ release.label }}</a>{% endif %}
+      · <a href="{{ gaia_links.archive }}" target="_blank" rel="noopener">Gaia Archive</a>
+      · <a href="{{ gaia_links.credits }}" target="_blank" rel="noopener">How to credit Gaia</a>
+      · <a href="{{ gaia_links.license }}" target="_blank" rel="noopener">Data license</a>
+    </p>
+  </section>
 </div>
 {% endblock %}
 

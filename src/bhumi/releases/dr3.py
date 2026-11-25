@@ -129,6 +129,7 @@ class DR3Release(Release):
 
     name = "dr3"
     label = "Gaia DR3"
+    release_page_url = "https://www.cosmos.esa.int/web/gaia/dr3"
     capabilities = frozenset(
         {
             CAP_RVS,

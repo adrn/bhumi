@@ -245,3 +245,31 @@ def test_acknowledgement_in_footer(client, dr3_ids):
         assert 'id="ack-text"' in html, path
         assert "made use of Bhumi (https://bhumi.flatironinstitute.org)" in html
         assert "https://www.cosmos.esa.int/web/gaia-users/credits" in html
+
+
+def test_landing_credits_gaia(client):
+    from bhumi import GAIA_LINKS
+    from bhumi.releases.dr4 import DR4Release
+
+    for rel, label in [("dr3", "Gaia DR3"), ("dr4", "Gaia DR4")]:
+        html = client.get(f"/{rel}/").text
+        assert f"An interactive viewer for {label} data" in html
+        assert "European Space Agency mission" in html and "(DPAC)" in html
+        assert "official ESA or DPAC product" in html
+        for url in GAIA_LINKS.values():
+            assert f'href="{url}"' in html, url
+    dr3_html = client.get("/dr3/").text
+    assert "(astrometry, photometry, spectra, and binary-star solutions)" in " ".join(
+        dr3_html.split()
+    )
+    # Release-specific ESA page (the DR4 here is a test fake without one)
+    assert 'href="https://www.cosmos.esa.int/web/gaia/dr3"' in client.get("/dr3/").text
+    assert DR4Release.release_page_url == "https://www.cosmos.esa.int/web/gaia/dr4"
+
+
+def test_source_footer_credits_gaia(client, dr3_ids):
+    from bhumi import GAIA_LINKS
+
+    html = client.get(f"/dr3/?source_id={dr3_ids[2]}").text
+    assert f'<a href="{GAIA_LINKS["mission"]}"' in html and "ESA/Gaia/DPAC" in html
+    assert f'href="{GAIA_LINKS["credits"]}"' in html
