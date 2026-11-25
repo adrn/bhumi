@@ -708,6 +708,38 @@ code.flags {
   font-size: 0.85rem;
 }
 
+/* Non-single-star card */
+.nss-block + .nss-block {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.compact-table {
+  width: auto;
+  min-width: 50%;
+}
+
+.compact-table .label {
+  width: auto;
+  padding-right: 1.5rem;
+}
+
+.compact-table td {
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+}
+
+.all-fields {
+  margin-top: 0.5rem;
+}
+
+.all-fields summary {
+  cursor: pointer;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+}
+
 /* Responsive */
 @media (max-width: 700px) {
   .velocity-tables {

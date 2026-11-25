@@ -370,6 +370,40 @@ def dr4_root(tmp_path_factory, dr3_ids) -> Path:
             "significance": np.array([30.0, 5.0, 50.0]),
         }]},
     )  # fmt: skip
+    # NSS extras: masses for source 0; a resolved pair 5 (primary) + 6
+    # (secondary), with multiplicity for 5; an optical pair 7 → 8
+    write_dr4_table(
+        root / "Non-single_stars" / "NssMasses",
+        {"000": [{
+            "source_id": np.array([ids[0]]),
+            "m1": np.array([1.1]), "m1_lower": np.array([1.0]), "m1_upper": np.array([1.2]),
+            "m2": np.array([np.nan]),
+            "combination_method": ["SB1_M1"],
+        }]},
+    )  # fmt: skip
+    write_dr4_table(
+        root / "Non-single_stars" / "NssResolvedPair",
+        {"000": [{
+            "source_id": np.array([ids[5]]), "source_id_secondary": np.array([ids[6]]),
+            "solution_type": ["ResolvedPairLinear"],
+            "separation": np.array([517.7]), "separation_error": np.array([0.5]),
+            "position_angle": np.array([-70.6]),
+        }]},
+    )  # fmt: skip
+    write_dr4_table(
+        root / "Non-single_stars" / "NssMultiplicity",
+        {"000": [{
+            "source_id": np.array([ids[5]]), "number_of_pairs": np.array([1], dtype=np.int32),
+            "related_sources": [[int(ids[6])]],
+        }]},
+    )  # fmt: skip
+    write_dr4_table(
+        root / "Non-single_stars" / "OpticalPair",
+        {"000": [{
+            "source_id": np.array([ids[7]]), "source_id_secondary": np.array([ids[8]]),
+            "separation": np.array([1671.2]), "acceleration_flag": np.array([0], dtype=np.int32),
+        }]},
+    )  # fmt: skip
     write_dr4_table(
         root / "Variability" / "VariEclipsingBinary",
         {"000": [{

@@ -21,6 +21,7 @@ cost only the final row-group read.
 
 from __future__ import annotations
 
+import html
 import logging
 import re
 import threading
@@ -44,6 +45,13 @@ _PATH_RE = re.compile(
 )
 
 FOOTER_CACHE_SIZE = 50_000
+
+_FIELD_RE = re.compile(r"<FIELD\b([^>]*)>(.*?)</FIELD>", re.S)
+_DESC_RE = re.compile(r"<DESCRIPTION>(.*?)</DESCRIPTION>", re.S)
+
+
+def _ATTR_RE(name: str) -> re.Pattern:
+    return re.compile(rf'\b{name}="([^"]*)"')
 
 
 @dataclass(frozen=True)
@@ -119,6 +127,33 @@ class ParquetTable:
 
     def files_for_region(self, region: str) -> list[str]:
         return self.manifest.get(region, [])
+
+    @cached_property
+    def field_info(self) -> dict[str, tuple[str, str | None]]:
+        """Column name → (description, unit), from the VOTable metadata that
+        VOParquet files embed in their footer (``IVOA.VOTable-Parquet.content``).
+
+        Parsed with a tolerant regex: some DR4 footers are not well-formed XML.
+        """
+        if not self.available:
+            return {}
+        first = next((f for files in self.manifest.values() for f in files), None)
+        if first is None:
+            return {}
+        meta = pq.read_metadata(self.table_dir / first).metadata or {}
+        xml = meta.get(b"IVOA.VOTable-Parquet.content", b"").decode("utf-8", "replace")
+        info = {}
+        for attrs, body in _FIELD_RE.findall(xml):
+            name = _ATTR_RE("name").search(attrs)
+            if name is None:
+                continue
+            unit = _ATTR_RE("unit").search(attrs)
+            desc = _DESC_RE.search(body)
+            info[name.group(1)] = (
+                " ".join(html.unescape(desc.group(1)).split()) if desc else "",
+                html.unescape(unit.group(1)) if unit else None,
+            )
+        return info
 
     # -- footers ------------------------------------------------------------
 

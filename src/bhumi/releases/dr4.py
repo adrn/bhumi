@@ -22,6 +22,7 @@ Conventions verified against the data (2026-11):
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,7 @@ from typing import Any
 import numpy as np
 from markupsafe import Markup
 
-from bhumi import gspspec, science
+from bhumi import gspspec, nss, science
 from bhumi.releases.base import (
     CAP_ACTIONS,
     CAP_ASTRO_PARAMS,
@@ -43,6 +44,7 @@ from bhumi.releases.base import (
     CAP_RVS_PARAMS,
     CAP_VAC,
     CAP_VARI,
+    RANDOM_KINDS,
     Release,
     cached_by_source,
     format_crossmatch,
@@ -66,6 +68,14 @@ TABLES = {
     "ApChem": "Astrophysical_parameters/ApChem",
     "VariClassifierResult": "Variability/VariClassifierResult",
     "NssTwoBodyOrbit": "Non-single_stars/NssTwoBodyOrbit",
+    "NssMultipleOrbits": "Non-single_stars/NssMultipleOrbits",
+    "NssAccelerationAstro": "Non-single_stars/NssAccelerationAstro",
+    "NssNonLinearSpectro": "Non-single_stars/NssNonLinearSpectro",
+    "NssVimFl": "Non-single_stars/NssVimFl",
+    "NssResolvedPair": "Non-single_stars/NssResolvedPair",
+    "OpticalPair": "Non-single_stars/OpticalPair",
+    "NssMasses": "Non-single_stars/NssMasses",
+    "NssMultiplicity": "Non-single_stars/NssMultiplicity",
     "RvsTwoBodyOrbit": "Spectroscopy/RvsTwoBodyOrbit",
     "VariEclipsingBinary": "Variability/VariEclipsingBinary",
     "VariRrlyrae": "Variability/VariRrlyrae",
@@ -144,6 +154,7 @@ class DR4Release(Release):
 
     name = "dr4"
     label = "Gaia DR4"
+    random_kinds = (*RANDOM_KINDS, "nss")
     capabilities = frozenset(
         {
             CAP_RVS,
@@ -260,6 +271,15 @@ class DR4Release(Release):
         )
 
     def random_source_id(self, kind: str = "any", max_attempts: int = 20) -> int | None:
+        if kind == "nss":
+            # Pick a random NSS table first, so rare solution kinds (VIM,
+            # multiple orbits, trends, pairs) come up, not just two-body orbits
+            tables = [t for t, *_ in nss.SOLUTION_TABLES + nss.PAIR_TABLES]
+            tables = [t for t in tables if self.table(t).available]
+            if not tables:
+                return None
+            rng = np.random.default_rng()
+            return self._random_from(tables[int(rng.integers(len(tables)))])
         if kind == "orbit":
             # Stars with an RV, until one passes the parallax S/N cut
             for _ in range(max_attempts):
@@ -336,6 +356,88 @@ class DR4Release(Release):
             if row:
                 values.update({k: to_python(v) for k, v in row.items()})
         return gspspec.build_rvs_params(values, "dr4") if values else None
+
+    @cached_by_source()
+    def get_nss(self, source_id: int) -> dict[str, Any] | None:
+        """Everything the NSS tables say about this source (see bhumi.nss)."""
+        primary = [t for t, *_ in nss.SOLUTION_TABLES + nss.PAIR_TABLES]
+        primary += ["NssMasses", "NssMultiplicity"]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            rows = {t: pool.submit(self._read, t, source_id, None) for t in primary}
+            as_secondary = {
+                t: pool.submit(self._read_as_secondary, t, source_id)
+                for t, *_ in nss.PAIR_TABLES
+            }
+            rows = {t: f.result() for t, f in rows.items()}
+            as_secondary = {t: f.result() for t, f in as_secondary.items()}
+
+        def records(tbl):
+            return tbl.to_pylist() if tbl is not None else []
+
+        out: dict[str, Any] = {
+            "solutions": [],
+            "pairs": [],
+            "masses": [],
+            "multiplicity": None,
+        }
+        for table, title, keys in nss.SOLUTION_TABLES:
+            info = self.table(table).field_info
+            for r in records(rows[table]):
+                out["solutions"].append(nss.solution_entry(table, title, keys, r, info))
+        for table, kind, keys in nss.PAIR_TABLES:
+            info = self.table(table).field_info
+            for role, tbl in (
+                ("primary", rows[table]),
+                ("secondary", as_secondary[table]),
+            ):
+                for r in records(tbl):
+                    entry = nss.solution_entry(table, kind, keys, r, info)
+                    entry["kind"] = kind
+                    entry["role"] = role
+                    entry["companion"] = int(
+                        r["source_id_secondary"]
+                        if role == "primary"
+                        else r["source_id"]
+                    )
+                    out["pairs"].append(entry)
+        info = self.table("NssMasses").field_info
+        for r in records(rows["NssMasses"]):
+            out["masses"].append(
+                {
+                    "key": nss.key_rows(r, nss.MASS_KEYS, info),
+                    "fields": nss.field_rows(r, info),
+                }
+            )
+        for r in records(rows["NssMultiplicity"]):
+            related = [int(s) for s in (r.get("related_sources") or [])]
+            out["multiplicity"] = {
+                "number_of_pairs": r.get("number_of_pairs"),
+                "related_sources": related,
+            }
+        if not (
+            out["solutions"] or out["pairs"] or out["masses"] or out["multiplicity"]
+        ):
+            return None
+        return out
+
+    def _read_as_secondary(self, table: str, source_id: int):
+        """Pair-table rows where this source is the secondary component.
+
+        Pair tables are keyed by the primary; both components lie within a
+        few arcsec, so the secondary's region (computed from its own
+        source_id) is scanned for ``source_id_secondary``.
+        """
+        t = self.table(table)
+        if not t.available:
+            return None
+        try:
+            region = t.regions.region_for_source_id(source_id)
+            if region is None:
+                return None
+            return t.read_region_where(region, "source_id_secondary", source_id)
+        except Exception as e:
+            logger.error("%s secondary lookup failed for %d: %s", table, source_id, e)
+            return None
 
     def get_actions(self, source_id: int) -> dict[str, Any] | None:
         return self.actions.lookup(source_id) if self.actions else None

@@ -17,12 +17,12 @@ from fastapi.templating import Jinja2Templates
 
 from bhumi import notebook, science
 from bhumi.releases.base import (
+    CAP_NSS,
     CAP_ACTIONS,
     CAP_NOTEBOOK,
     CAP_RVS,
     CAP_RVS_PARAMS,
     CAP_XP,
-    RANDOM_KINDS,
     TIMESERIES_KINDS,
     Release,
     parse_source_id,
@@ -143,6 +143,7 @@ def make_release_router(
         )
         variability = _safe("Variability", sid, release.get_variability, sid)
         nss_orbit = _safe("NSS orbit", sid, release.get_nss_orbit, sid)
+        nss = _safe("NSS", sid, release.get_nss, sid) if release.has(CAP_NSS) else None
         crossmatch = _safe("Cross-match", sid, release.get_crossmatch, sid)
 
         # Orbit computed server-side for the narrative description
@@ -172,6 +173,7 @@ def make_release_router(
                 "rvs_params": rvs_params,
                 "variability": variability,
                 "nss_orbit": nss_orbit,
+                "nss": nss,
                 "crossmatch": crossmatch,
                 "resolved_from": resolved_from,
                 "release_links": release_links(release, all_releases, crossmatch),
@@ -200,8 +202,8 @@ def make_release_router(
     @router.get("/api/random")
     @router.get("/api/random/{kind}")
     def api_random(kind: str = "any") -> dict:
-        """A random source_id; kind is one of "any", "spectra", "orbit"."""
-        if kind not in RANDOM_KINDS:
+        """A random source_id; kind is one of the release's ``random_kinds``."""
+        if kind not in release.random_kinds:
             raise HTTPException(status_code=404, detail=f"Unknown kind {kind!r}")
         source_id = release.random_source_id(kind)
         if source_id is None:

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import release_switcher %}
+{% from "_macros.html" import release_switcher, param_table, all_fields %}
 
 {% block title %}Bhumi — {{ release.label }} {{ source_id }}{% endblock %}
 
@@ -636,7 +636,10 @@
         <p class="note">No variability detected in {{ release.label }}.</p>
         {% endif %}
 
-        {% if nss_orbit %}
+        {% if nss %}
+        <p class="note">Gaia non-single-star results exist for this source — see
+          <a href="#section-nss">Non-Single Star</a> below.</p>
+        {% elif nss_orbit %}
         <h3>Non-Single-Star Orbit</h3>
         <table class="data-table">
           <tbody>
@@ -673,6 +676,59 @@
         </p>
         {% else %}
         <p class="note">No non-single-star solution in {{ release.label }}.</p>
+        {% endif %}
+      </section>
+      {% endif %}
+
+      <!-- Non-single-star results (DR4) -->
+      {% if nss %}
+      <section class="card" id="section-nss">
+        <h2>Non-Single Star</h2>
+
+        {% for s in nss.solutions %}
+        <div class="nss-block">
+          <h3>{{ s.title }}: {{ s.solution_type }}{% if s.subtype %} <span class="note">({{ s.subtype }})</span>{% endif %}</h3>
+          {% if s.description %}<p class="note">{{ s.description }}.</p>{% endif %}
+          {{ param_table(s.key) }}
+          {{ all_fields(s.fields) }}
+        </div>
+        {% endfor %}
+
+        {% for m in nss.masses %}
+        <div class="nss-block">
+          <h3>Masses</h3>
+          <p class="note">Derived from the non-single-star solution(s); intervals are 16th–84th percentiles.</p>
+          {{ param_table(m.key) }}
+          {{ all_fields(m.fields) }}
+        </div>
+        {% endfor %}
+
+        {% for p in nss.pairs %}
+        <div class="nss-block">
+          {% if p.kind == "resolved" %}
+          <h3>Resolved physical pair: {{ p.solution_type }}</h3>
+          {% else %}
+          <h3>Optical (chance-alignment) pair</h3>
+          {% endif %}
+          <p class="note">
+            This source is the {{ p.role }} component; companion:
+            <a href="{{ url_base }}/?source_id={{ p.companion }}">{{ release.label }} {{ p.companion }}</a>.
+            {% if p.description %}{{ p.description }}.{% endif %}
+            {% if p.kind == "optical" %}The two sources are not physically associated; use the {{ release.label }} astrometry.{% endif %}
+          </p>
+          {{ param_table(p.key) }}
+          {{ all_fields(p.fields) }}
+        </div>
+        {% endfor %}
+
+        {% if nss.multiplicity %}
+        <div class="nss-block">
+          <h3>Multiplicity</h3>
+          <p class="note">
+            Involved in {{ nss.multiplicity.number_of_pairs }} pair(s) with:
+            {% for sid in nss.multiplicity.related_sources %}<a href="{{ url_base }}/?source_id={{ sid }}">{{ sid }}</a>{{ ", " if not loop.last }}{% endfor %}.
+          </p>
+        </div>
         {% endif %}
       </section>
       {% endif %}

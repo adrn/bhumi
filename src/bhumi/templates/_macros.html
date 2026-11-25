@@ -17,3 +17,39 @@
 </nav>
 {% endif %}
 {% endmacro %}
+
+{# Key parameters: rows of {label, value, unit} #}
+{% macro param_table(rows) %}
+<table class="data-table compact-table">
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <td class="label">{{ r.label }}</td>
+      <td>{{ r.value }}{% if r.unit %} {{ r.unit }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{# Every field of a table row, with the file's own descriptions and units #}
+{% macro all_fields(fields) %}
+{% if fields %}
+<details class="all-fields">
+  <summary>All {{ fields | length }} fields</summary>
+  <div class="table-scroll">
+    <table class="data-table compact-table">
+      <tbody>
+        {% for r in fields %}
+        <tr>
+          <td class="label" title="{{ r.name }}">{{ r.label }}</td>
+          <td>{{ r.value }}{% if r.unit %} {{ r.unit }}{% endif %}</td>
+          <td class="ci">{{ r.name }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
+{% endif %}
+{% endmacro %}

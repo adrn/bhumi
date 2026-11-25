@@ -43,6 +43,8 @@ CAP_NOTEBOOK = "notebook"  # downloadable reproduction notebook
 CAP_ACTIONS = "actions"  # orbital actions from a value-added catalog
 
 TIMESERIES_KINDS = (CAP_EPOCH_PHOT, CAP_EPOCH_RV, CAP_EPOCH_ASTROM)
+# Random-source kinds every release supports; a release may add its own
+# (e.g. DR4's "nss") via ``Release.random_kinds``
 RANDOM_KINDS = ("any", "spectra", "orbit")
 
 
@@ -109,6 +111,7 @@ class Release(ABC):
     name: ClassVar[str]  # URL prefix, e.g. "dr3"
     label: ClassVar[str]  # display / SIMBAD name prefix, e.g. "Gaia DR3"
     capabilities: ClassVar[frozenset[str]]
+    random_kinds: ClassVar[tuple[str, ...]] = RANDOM_KINDS
 
     def __init__(self, vac: ValueAddedCatalogs | None = None) -> None:
         self.vac = vac
@@ -137,7 +140,7 @@ class Release(ABC):
 
     @abstractmethod
     def random_source_id(self, kind: str = "any") -> int | None:
-        """A random source_id; ``kind`` is one of RANDOM_KINDS."""
+        """A random source_id; ``kind`` is one of ``self.random_kinds``."""
 
     # -- optional (default: not available) ----------------------------------
 
@@ -162,6 +165,10 @@ class Release(ABC):
 
     def get_variability(self, source_id: int) -> dict[str, Any] | None:
         """``best_class_name``, ``best_class_description``, ``best_class_score``."""
+        return None
+
+    def get_nss(self, source_id: int) -> dict[str, Any] | None:
+        """All non-single-star information (see ``bhumi.nss``), or None."""
         return None
 
     def get_nss_orbit(self, source_id: int) -> dict[str, Any] | None:

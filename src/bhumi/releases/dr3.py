@@ -395,9 +395,14 @@ class DR3Release(Release):
                         val = to_python(f[col][row])
                         result[col] = round(val, 4) if val is not None else None
                 if "nss_solution_type" in f:
-                    result["nss_solution_type"] = str(
-                        to_python(f["nss_solution_type"][row])
-                    )
+                    ds = f["nss_solution_type"]
+                    value = to_python(ds[row])
+                    # Stored as an HDF5 enum (int8 code → name) in the real files
+                    enum = h5py.check_enum_dtype(ds.dtype)
+                    if enum:
+                        names = {code: name for name, code in enum.items()}
+                        value = names.get(value, value)
+                    result["nss_solution_type"] = str(value)
             return result or None
         except Exception as e:
             logger.error("NssTwoBodyOrbit failed for %d: %s", source_id, e)

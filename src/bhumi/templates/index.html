@@ -28,6 +28,9 @@
     {% if release.has("rvs") %}
     <button class="random-btn" onclick="loadRandom(this, '{{ api_base }}/random/spectra')">Random star with spectra</button>
     {% endif %}
+    {% if "nss" in release.random_kinds %}
+    <button class="random-btn" onclick="loadRandom(this, '{{ api_base }}/random/nss')">Random non-single star</button>
+    {% endif %}
   </div>
 
   {% if error %}
