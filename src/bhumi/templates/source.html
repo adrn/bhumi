@@ -437,34 +437,83 @@
         <h4>Chemical abundances</h4>
         <div class="abundance-grid">
           <div id="abundance-plot" class="plot-container"></div>
+          <div class="table-scroll">
           <table class="data-table abundance-table">
             <thead>
-              <tr><th></th><th>Value (16th, 84th)</th><th>N<sub>lines</sub></th></tr>
+              {% set show_quality = rvs_params.abundances | selectattr("quality") | list %}
+              <tr><th></th><th>Value</th><th>16th–84th</th><th>N<sub>lines</sub></th>{% if show_quality %}<th title="GSP-Spec abundance flags: upper limit (UL) and uncertainty (σ); 0 = best, 9 = filter">Flags</th>{% endif %}</tr>
             </thead>
             <tbody>
               {% for a in rvs_params.abundances %}
               <tr>
                 <td class="label">{{ a.label }}</td>
-                <td>
-                  {% if a.value is not none %}
-                  {{ "%.2f"|format(a.value) }}
-                  <span class="ci">{% if a.lower is not none and a.upper is not none %}({{ "%.2f"|format(a.lower) }}, {{ "%.2f"|format(a.upper) }}){% endif %}</span>
-                  {% if a.calibrated %}<span class="tag" title="Calibrated value">cal</span>{% endif %}
-                  {% else %}
-                  &lt; {{ "%.2f"|format(a.upper_limit) }} <span class="note">(upper limit)</span>
-                  {% endif %}
-                </td>
+                {% if a.value is not none %}
+                <td>{{ "%+.2f"|format(a.value) }}{% if a.calibrated %} <span class="tag" title="Calibrated value">cal</span>{% endif %}</td>
+                <td class="ci">{% if a.lower is not none and a.upper is not none %}{{ "%+.2f"|format(a.lower) }} – {{ "%+.2f"|format(a.upper) }}{% else %}—{% endif %}</td>
+                {% else %}
+                <td>&lt; {{ "%+.2f"|format(a.upper_limit) }}</td>
+                <td class="ci">upper limit</td>
+                {% endif %}
                 <td>{{ a.nlines if a.nlines is not none else "—" }}</td>
+                {% if show_quality %}
+                <td>
+                  {% if a.quality %}
+                  <span class="flag-badge flag-{{ a.quality.level }}" title="{{ a.quality.meaning }}{% if a.quality.filter %} — recommendation: {{ a.quality.filter }}{% endif %}">UL {{ a.quality.uplim }} · σ {{ a.quality.uncer }}</span>
+                  {% else %}—{% endif %}
+                </td>
+                {% endif %}
               </tr>
               {% endfor %}
             </tbody>
           </table>
+          </div>
         </div>
         {% endif %}
+        <p class="note">Confidence intervals are 16th–84th percentiles.</p>
+
+        {% set fd = rvs_params.flags_decoded %}
+        {% if fd %}
+        <div class="quality-flags">
+          <h4>GSP-Spec quality flags</h4>
+          {% if fd.documented %}
+            {% set notable = fd.parameters | rejectattr("level", "equalto", "ok") | list %}
+            {% if notable %}
+            <ul class="flag-list">
+              {% for f in notable %}
+              <li class="flag-{{ f.level }}">
+                <span class="flag-badge flag-{{ f.level }}">{{ f.name }} = {{ f.value }}</span>
+                {{ f.aspect | capitalize }}: {{ f.meaning }}.
+                {% if f.filter %}<strong>Recommendation: {{ f.filter }}.</strong>{% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <p class="note">All parameter flags are at their best value (0).</p>
+            {% endif %}
+          {% else %}
+            <p class="note">Flag definitions for {{ release.label }} are not loaded yet, so the string is shown raw.</p>
+          {% endif %}
+          <details class="raw-flags">
+            <summary>Raw flag string</summary>
+            <code class="flags">{{ fd.raw }}</code>
+            {% for u in fd.undocumented %}
+            <span class="note">(character {{ u.position }} = {{ u.value }} is not defined in the {{ release.label }} data model)</span>
+            {% endfor %}
+          </details>
+        </div>
+        {% endif %}
+
+        {% set ff = rvs_params.flame_flags %}
+        {% if ff and ff.digits %}
         <p class="note">
-          Confidence intervals are 16th–84th percentiles.
-          {% if rvs_params.flags %}GSP-Spec quality flags: <code class="flags">{{ rvs_params.flags }}</code> (see the {{ release.label }} documentation; leading zeros mean no warnings).{% endif %}
+          FLAME flags <code class="flags">{{ ff.raw }}</code>
+          {% set nonzero = ff.digits | selectattr("nonzero") | list %}
+          {% if nonzero %}—
+            {% for d in nonzero %}{{ d.digit }} = {{ d.value }} ({{ d.role }}){{ "; " if not loop.last }}{% endfor %}.
+            A value of 0 generally means nothing to report; see the {{ release.label }} FLAME documentation for the meaning of each value.
+          {% else %}— nothing to report.{% endif %}
         </p>
+        {% endif %}
         <script type="application/json" id="abundance-data">{{ rvs_params.abundances | tojson }}</script>
         {% endif %}
 

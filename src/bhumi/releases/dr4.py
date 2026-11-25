@@ -335,7 +335,7 @@ class DR4Release(Release):
             row = self._read_one(table, source_id, None)
             if row:
                 values.update({k: to_python(v) for k, v in row.items()})
-        return gspspec.build_rvs_params(values) if values else None
+        return gspspec.build_rvs_params(values, "dr4") if values else None
 
     def get_actions(self, source_id: int) -> dict[str, Any] | None:
         return self.actions.lookup(source_id) if self.actions else None

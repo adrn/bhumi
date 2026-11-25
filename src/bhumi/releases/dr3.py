@@ -345,7 +345,7 @@ class DR3Release(Release):
     def get_rvs_params(self, source_id: int) -> dict[str, Any] | None:
         """GSP-Spec parameters and abundances from AstrophysicalParameters."""
         values = self._ap_row(source_id)
-        return gspspec.build_rvs_params(values) if values else None
+        return gspspec.build_rvs_params(values, "dr3") if values else None
 
     def get_variability(self, source_id: int) -> dict[str, Any] | None:
         filepath = self.vari_index.file_for_source(source_id)

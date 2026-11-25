@@ -453,7 +453,11 @@ function renderAbundances() {
     });
   }
 
-  const layout = baseLayout("Abundance pattern", "", "Abundance (dex)", {
+  // No plot title: the "Chemical abundances" heading labels it, and a title
+  // collides with the Plotly mode bar
+  const layout = baseLayout("", "", "Abundance (dex)", {
+    height: 300,
+    margin: { t: 30, r: 20, b: 50, l: 60 },
     showlegend: limits.length > 0,
     legend: { orientation: "h", x: 0, y: 1.12, bgcolor: "rgba(0,0,0,0)" },
     shapes: [

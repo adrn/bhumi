@@ -25,6 +25,8 @@ from typing import Any
 import numpy as np
 from markupsafe import Markup
 
+from bhumi import flags
+
 # Atmospheric parameters: (column base, label markup, unit, format)
 PARAMETERS = [
     ("teff", "T<sub>eff</sub>", "K", "%.0f"),
@@ -138,7 +140,7 @@ def _pick_param(get: Callable[[str], Any], name: str) -> tuple:
     )
 
 
-def build_rvs_params(row: dict[str, Any]) -> dict[str, Any] | None:
+def build_rvs_params(row: dict[str, Any], release: str = "") -> dict[str, Any] | None:
     """Display payload from a dict of GSP-Spec columns, or None if empty."""
 
     def get(col: str) -> Any:
@@ -197,14 +199,25 @@ def build_rvs_params(row: dict[str, Any]) -> dict[str, Any] | None:
             }
         )
 
-    flags = get("flags_gspspec")
-    if isinstance(flags, bytes):
-        flags = flags.decode()
     if not (parameters or flame or abundances):
         return None
+
+    def text(col: str) -> str | None:
+        val = get(col)
+        if isinstance(val, bytes):
+            val = val.decode()
+        return str(val) if val else None
+
+    # Quality flags, decoded where the release's definitions are known
+    decoded = flags.decode_gspspec(text("flags_gspspec"), release)
+    if decoded and decoded["documented"]:
+        for a in abundances:
+            a["quality"] = decoded["abundances"].get(a["key"])
     return {
         "parameters": parameters,
         "flame": flame,
         "abundances": abundances,
-        "flags": str(flags) if flags else None,
+        "flags": text("flags_gspspec"),
+        "flags_decoded": decoded,
+        "flame_flags": flags.decode_flame(text("flags_flame_spec")) if flame else None,
     }

@@ -410,7 +410,10 @@ def dr4_root(tmp_path_factory, dr3_ids) -> Path:
             "mass_flame_spec": np.array([1.2], dtype=np.float32),
             "mass_flame_spec_lower": np.array([1.1], dtype=np.float32),
             "mass_flame_spec_upper": np.array([1.3], dtype=np.float32),
-            "flags_gspspec": ["0" * 41],
+            # 59-char DR4 flags: fluxNoise=1, loggCalibFlag=1; Mg pair (chars
+            # 19-20) = "10"; Ce pair (chars 39-40) = "99"; others 0/9
+            "flags_gspspec": ["0000001000000001" + "99" + "10" + "9" * 18 + "99" + "9" * 18 + "9"],
+            "flags_flame_spec": ["1010"],
         }]},
     )  # fmt: skip
     write_dr4_table(

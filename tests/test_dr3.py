@@ -109,4 +109,6 @@ def test_rvs_params(dr3, dr3_ids):
     (mg,) = gsp["abundances"]
     assert mg["label"] == "[Mg/Fe]" and mg["value"] == pytest.approx(0.25)
     assert mg["nlines"] == 3 and gsp["flame"] == []
+    # DR3 flag definitions are not loaded: raw string only, no per-row quality
+    assert gsp["flags_decoded"]["documented"] is False and "quality" not in mg
     assert dr3.get_rvs_params(int(dr3_ids[1])) is None  # no GSP-Spec solution

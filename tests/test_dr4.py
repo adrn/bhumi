@@ -148,7 +148,17 @@ def test_rvs_params(dr4, dr4_ids):
     assert ab["[Ce/Fe]"]["value"] is None and ab["[Ce/Fe]"][
         "upper_limit"
     ] == pytest.approx(0.8)
-    assert gsp["flags"] == "0" * 41
+    assert len(gsp["flags"]) == 59 and gsp["flags_decoded"]["documented"]
+    notable = [
+        f["name"] for f in gsp["flags_decoded"]["parameters"] if f["level"] != "ok"
+    ]
+    assert notable == ["fluxNoise", "loggCalibFlag"]
+    assert (
+        ab["[Mg/Fe]"]["quality"]["uplim"] == "1"
+        and ab["[Mg/Fe]"]["quality"]["level"] == "caution"
+    )
+    assert ab["[Ce/Fe]"]["quality"]["level"] == "filter"
+    assert gsp["flame_flags"]["raw"] == "1010"
     assert dr4.get_rvs_params(int(dr4_ids[1])) is None
 
 
@@ -188,7 +198,11 @@ def test_dr4_pages(both, dr4_ids, dr3_ids):
 
     html = client.get(f"/dr4/?source_id={dr4_ids[0]}").text
     assert "RVS Spectroscopy (GSP-Spec)" in html and 'id="abundance-data"' in html
-    assert "&lt; 0.80" in html  # Ce upper limit
+    assert "&lt; +0.80" in html  # Ce upper limit
+    assert "GSP-Spec quality flags" in html and "fluxNoise = 1" in html
+    assert "UL 1 · σ 0" in html  # Mg abundance flags column
+    assert "character 59 = 9 is not defined" in html
+    assert "FLAME flags" in html
     assert "Zero-point corrected (bias -0.0300 mas" in html
 
     html = client.get(f"/dr3/?source_id={dr3_ids[4]}").text
