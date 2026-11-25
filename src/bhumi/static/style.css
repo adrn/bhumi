@@ -800,6 +800,58 @@ code.flags {
   min-height: 0;
 }
 
+/* Paper acknowledgement (footer) */
+.acknowledge {
+  max-width: 720px;
+  margin: 0 auto 1.5rem;
+  text-align: left;
+}
+
+.ack-heading {
+  margin-bottom: 0.4rem;
+}
+
+.ack-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.ack-box p {
+  flex: 1;
+  margin: 0;
+  color: var(--text);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  user-select: all; /* one click selects the whole sentence */
+}
+
+.ack-copy {
+  flex: none;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 0.15rem 0.6rem;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.ack-copy:hover {
+  color: var(--accent-bright);
+  border-color: var(--accent-bright);
+}
+
+.ack-note {
+  margin-top: 0.4rem;
+  font-size: 0.75rem;
+}
+
 /* Responsive */
 @media (max-width: 700px) {
   .velocity-tables {

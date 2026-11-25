@@ -236,3 +236,12 @@ def test_dr3_page_sections(client, dr3_ids):
 def test_density_files_served_per_release(client):
     assert client.get("/static/dr3/cmd_density.json").status_code == 200
     assert client.get("/static/cmd_density.json").status_code == 404
+
+
+def test_acknowledgement_in_footer(client, dr3_ids):
+    """The paper acknowledgement appears on landing and source pages."""
+    for path in ("/dr3/", "/dr4/", f"/dr3/?source_id={dr3_ids[2]}"):
+        html = client.get(path).text
+        assert 'id="ack-text"' in html, path
+        assert "made use of Bhumi (https://bhumi.flatironinstitute.org)" in html
+        assert "https://www.cosmos.esa.int/web/gaia-users/credits" in html
