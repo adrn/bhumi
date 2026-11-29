@@ -199,7 +199,12 @@ def make_release_router(
     @router.get("/api/simbad/{source_id}")
     def api_simbad(source_id: int) -> dict:
         """SIMBAD alternate names (fetched by the frontend after page load)."""
-        return get_simbad_names(release.label, source_id)
+        fallback = None
+        if release.name != "dr3":  # SIMBAD knows DR3 ids, not (yet) DR4 ones
+            dr3_id = release.dr3_source_id_for(source_id)
+            if dr3_id is not None:
+                fallback = ("Gaia DR3", dr3_id)
+        return get_simbad_names(release.label, source_id, fallback)
 
     @router.get("/api/random")
     @router.get("/api/random/{kind}")

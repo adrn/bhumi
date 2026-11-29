@@ -1153,7 +1153,10 @@ async function loadSimbadNames() {
     el.appendChild(em);
   }
 
-  // Turn the header source ID into a SIMBAD link if the object is known
+  // Point the SIMBAD button at the identifier SIMBAD knows (DR4 pages: the
+  // DR3 counterpart), and turn the header source ID into a link
+  const button = document.getElementById("simbad-link");
+  if (data.url && button) button.href = data.url;
   const header = document.getElementById("source-id-header");
   if (data.url && header) {
     const a = document.createElement("a");

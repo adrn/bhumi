@@ -39,7 +39,8 @@
         >
         {% endif %}
         <a
-          href="https://simbad.u-strasbg.fr/simbad/sim-id?Ident={{ release.label | replace(" ", "+") }}+{{ source_id }}"
+          id="simbad-link"
+          href="{{ simbad_web }}/sim-id?Ident={{ release.label | replace(" ", "+") }}+{{ source_id }}"
           target="_blank"
           rel="noopener"
           class="ext-link-btn"

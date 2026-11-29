@@ -198,6 +198,43 @@ def test_simbad_failure_backs_off(monkeypatch):
     assert calls == ["Gaia DR3 1"]  # second call skipped during backoff
 
 
+def test_simbad_names_fall_back_to_dr3(monkeypatch):
+    table = {"Gaia DR3 7": ["Gaia DR3 7", "HD 7"]}  # SIMBAD has no DR4 ids
+    monkeypatch.setattr(simbad, "_query", lambda name: table.get(name))
+    monkeypatch.setattr(simbad, "_cache", simbad.OrderedDict())
+    out = simbad.get_simbad_names("Gaia DR4", 9, fallback=("Gaia DR3", 7))
+    assert out["names"] == ["Gaia DR3 7", "HD 7"]
+    assert out["url"].startswith(simbad.SIMBAD_WEB) and out["url"].endswith(
+        "Gaia+DR3+7"
+    )
+    assert simbad.get_simbad_names("Gaia DR4", 9)["url"] is None
+
+
+@pytest.mark.parametrize(
+    "answers, expected",
+    [
+        ({"a": None, "b": ["HD 1"], "c": None}, ["HD 1"]),  # cache-only miss elsewhere
+        ({"a": RuntimeError, "b": ["HD 1"], "c": RuntimeError}, ["HD 1"]),
+        ({"a": None, "b": None, "c": None}, None),  # nobody knows it
+        ({"a": RuntimeError, "b": None, "c": RuntimeError}, None),
+        ({"a": RuntimeError, "b": RuntimeError, "c": RuntimeError}, RuntimeError),
+    ],
+)
+def test_sesame_mirrors_combined(monkeypatch, answers, expected):
+    def fake_mirror(url, name):
+        if answers[url] is RuntimeError:
+            raise RuntimeError(f"{url} down")
+        return answers[url]
+
+    monkeypatch.setattr(simbad, "SESAME_MIRRORS", {k: k for k in answers})
+    monkeypatch.setattr(simbad, "_query_mirror", fake_mirror)
+    if expected is RuntimeError:
+        with pytest.raises(RuntimeError, match="all Sesame mirrors failed"):
+            simbad._query("HIP 8102")
+    else:
+        assert simbad._query("HIP 8102") == expected
+
+
 def test_landing_release_switcher(client):
     html = client.get("/dr4/").text
     assert (

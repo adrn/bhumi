@@ -94,7 +94,7 @@ def test_name_service_unavailable(both, monkeypatch):
     monkeypatch.setattr(simbad, "_cache", simbad.OrderedDict())
     monkeypatch.setattr(simbad, "_down_until", 0.0)
     r = resolve("HD 4925", rels["dr4"], rels)
-    assert not r.ok and "name resolver (CDS Sesame/SIMBAD) is unavailable" in r.error
+    assert not r.ok and "name resolver (Sesame/SIMBAD) is unavailable" in r.error
     assert "Enter a Gaia DR4 source_id" in r.error
     # Local designations still work while the service is down
     assert resolve("Gaia DR4 7", rels["dr4"], rels).source_id == 7

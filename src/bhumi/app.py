@@ -27,6 +27,7 @@ from bhumi import ACKNOWLEDGEMENT, GAIA_LINKS
 from bhumi.config import Settings
 from bhumi.releases import build_releases
 from bhumi.releases.base import Release
+from bhumi.simbad import SIMBAD_WEB
 from bhumi.web import make_release_router
 
 logging.basicConfig(level=logging.INFO)
@@ -81,6 +82,7 @@ def create_app(
     templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
     templates.env.globals["acknowledgement"] = ACKNOWLEDGEMENT
     templates.env.globals["gaia_links"] = GAIA_LINKS
+    templates.env.globals["simbad_web"] = SIMBAD_WEB
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
     for name, release in releases.items():

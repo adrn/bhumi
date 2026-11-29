@@ -7,7 +7,7 @@ Resolution order:
    used directly if it names the target release, otherwise mapped through
    the local DR3 <-> DR4 cross-match (probable matches only). EDR3 and DR3
    source_ids are identical.
-3. Anything else (e.g. "HD 4925", or a Gaia DR2 id) goes to the CDS Sesame
+3. Anything else (e.g. "HD 4925", or a Gaia DR2 id) goes to the Sesame
    name resolver (SIMBAD); the object's Gaia identifier for the target
    release — or its DR3 identifier, mapped as in (2) — is used.
 
@@ -82,7 +82,7 @@ def resolve(query: str, target: Release, releases: dict[str, Release]) -> Resolu
         ids = simbad.identifiers(query)
     except simbad.NameServiceUnavailable:
         res.error = (
-            f"Could not resolve “{query}”: the name resolver (CDS Sesame/SIMBAD) "
+            f"Could not resolve “{query}”: the name resolver (Sesame/SIMBAD) "
             f"is unavailable right now. Enter a {target.label} source_id instead."
         )
         return res

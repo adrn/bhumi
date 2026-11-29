@@ -1,9 +1,15 @@
-"""Object identifiers from SIMBAD, via the CDS Sesame name resolver.
+"""Object identifiers from SIMBAD, via the Sesame name resolver.
 
-Sesame (``https://cds.unistra.fr/cgi-bin/nph-sesame``) resolves a name
-against the SIMBAD database and, with the ``I`` option, returns all of the
-object's identifiers — e.g. "HD 4925" → [..., "Gaia DR3 414379239290221312"].
-It is a plain HTTP service (faster and more available than SIMBAD's TAP).
+Sesame resolves a name against the SIMBAD database and, with the ``I``
+option, returns all of the object's identifiers — e.g. "HD 4925" →
+[..., "Gaia DR3 414379239290221312"]. It is a plain HTTP service (faster and
+more available than SIMBAD's TAP).
+
+Sesame runs at CDS and on VizieR mirrors (CfA, South Africa). All mirrors
+are queried in parallel and the first that finds the object wins: during a
+CDS SIMBAD outage the CDS and CfA services answer only from their caches
+("Nothing found" for anything uncached, e.g. "HIP 8102" while "HD 10700"
+resolves), while the South Africa mirror still resolves live.
 
 Two uses:
 
@@ -24,10 +30,19 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 logger = logging.getLogger(__name__)
 
-SESAME_URL = "https://cds.unistra.fr/cgi-bin/nph-sesame/-oxI/S?"
+# Sesame endpoints (XML output with all identifiers, SIMBAD only)
+SESAME_MIRRORS = {
+    "CDS": "https://cds.unistra.fr/cgi-bin/nph-sesame/-oxI/S?",
+    "CfA": "https://vizier.cfa.harvard.edu/viz-bin/nph-sesame/-oxI/S?",
+    "South Africa": "https://vizier.idia.ac.za/viz-bin/nph-sesame/-oxI/S?",
+}
+# SIMBAD web pages linked from source pages. The CfA mirror, while the CDS
+# SIMBAD is down (Nov 2026); the CDS one is https://simbad.cds.unistra.fr/simbad
+SIMBAD_WEB = "https://simbad.cfa.harvard.edu/simbad"
 TIMEOUT_S = 5.0
 BACKOFF_S = 120.0
 CACHE_SIZE = 10_000
@@ -41,12 +56,44 @@ class NameServiceUnavailable(RuntimeError):
     """The name resolver could not be reached (or is backed off)."""
 
 
+_mirror_pool = ThreadPoolExecutor(max_workers=12, thread_name_prefix="sesame")
+
+
 def _query(name: str) -> list[str] | None:
-    """Raw Sesame query: identifiers of ``name``, or None if not found.
+    """Identifiers of ``name`` from the first mirror that finds it.
+
+    Returns None if no mirror finds it and at least one answered ("Nothing
+    found" may just mean a cache-only mirror). Raises if every mirror fails.
+    """
+    futures = {
+        _mirror_pool.submit(_query_mirror, url, name): label
+        for label, url in SESAME_MIRRORS.items()
+    }
+    answered = False
+    errors = []
+    try:
+        for fut in as_completed(futures, timeout=TIMEOUT_S + 1):
+            try:
+                result = fut.result()
+            except Exception as e:
+                errors.append(f"{futures[fut]}: {e}")
+                continue
+            answered = True
+            if result is not None:
+                return result  # other queries finish in the background
+    except TimeoutError:
+        errors.append("timed out")
+    if answered:
+        return None
+    raise RuntimeError("all Sesame mirrors failed: " + "; ".join(errors))
+
+
+def _query_mirror(base_url: str, name: str) -> list[str] | None:
+    """One Sesame mirror: identifiers of ``name``, or None if not found.
 
     Raises on network/service errors.
     """
-    url = SESAME_URL + urllib.parse.quote(name)
+    url = base_url + urllib.parse.quote(name)
     with urllib.request.urlopen(url, timeout=TIMEOUT_S) as resp:
         root = ET.fromstring(resp.read())
     resolver = root.find(".//Resolver")
@@ -87,8 +134,19 @@ def identifiers(name: str) -> list[str] | None:
     return result
 
 
-def get_simbad_names(label: str, source_id: int) -> dict:
+def simbad_url(name: str) -> str:
+    """SIMBAD web page for an identifier."""
+    return f"{SIMBAD_WEB}/sim-id?Ident=" + urllib.parse.quote_plus(name)
+
+
+def get_simbad_names(
+    label: str, source_id: int, fallback: tuple[str, int] | None = None
+) -> dict:
     """Alternate identifiers for e.g. ``label="Gaia DR3"``, ``source_id=123``.
+
+    ``fallback`` (e.g. ``("Gaia DR3", dr3_id)``) is tried if SIMBAD does not
+    know the designation itself — SIMBAD has no DR4 identifiers until DR4
+    is public, so DR4 pages look up their DR3 counterpart.
 
     Returns a dict with keys:
         'names': list of alternate identifier strings (may be empty)
@@ -96,13 +154,15 @@ def get_simbad_names(label: str, source_id: int) -> dict:
         'url': SIMBAD URL for this object, or None if not found
     """
     gaia_name = f"{label} {source_id}"
-    try:
-        ids = identifiers(gaia_name)
-    except NameServiceUnavailable:
-        return {"names": [], "error": True, "url": None}
-    if ids is None:
-        return {"names": [], "error": False, "url": None}
-    url = "https://simbad.u-strasbg.fr/simbad/sim-id?Ident=" + urllib.parse.quote_plus(
-        gaia_name
-    )
-    return {"names": [n for n in ids if n != gaia_name], "error": False, "url": url}
+    candidates = [gaia_name]
+    if fallback is not None:
+        candidates.append(f"{fallback[0]} {fallback[1]}")
+    for name in candidates:
+        try:
+            ids = identifiers(name)
+        except NameServiceUnavailable:
+            return {"names": [], "error": True, "url": None}
+        if ids is not None:
+            names = [n for n in ids if n != gaia_name]
+            return {"names": names, "error": False, "url": simbad_url(name)}
+    return {"names": [], "error": False, "url": None}
