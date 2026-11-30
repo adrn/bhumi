@@ -78,3 +78,39 @@ def test_cmd_file_and_output(settings, tmp_path):
     payload = json.loads(out.read_text())
     assert len(payload["x"]) == 350 and len(payload["y"]) == 440
     assert len(payload["z"]) == 440 and len(payload["z"][0]) == 350
+
+
+def test_action_diamond_map(settings, tmp_path):
+    """Per-file actions HDF5 → diamond histogram of good rows with flag 0."""
+    from test_actions import write_actions
+
+    path = list_files(settings, "dr4", "rv")[0]
+    d = read_columns("dr4", path, ["source_id"])
+    ids = d["source_id"]
+    flags = np.zeros(len(ids), dtype=np.int32)
+    flags[0] = 4
+    actions_dir = tmp_path / "actions"
+    target = pd.actions_file_for(path, actions_dir)
+    assert target.name == path.name.replace(".parquet", "-actions.hdf5")
+    assert target.parent.name == path.parent.name  # same region/sector layout
+    target.parent.mkdir(parents=True)
+    write_actions(target, ids, flags)
+
+    hists, n, k = pd.kinematics_file("dr4", path, actions_dir=actions_dir)
+    good, _, k_all = pd.kinematics_file("dr4", path)
+    assert k == k_all and set(hists) == {"toomre", "sausage", "actions"}
+    # Every star has the same actions → one bin; flag-4 row excluded if selected
+    assert 0 < hists["actions"].sum() <= k
+    iy, ix = np.unravel_index(np.argmax(hists["actions"]), hists["actions"].shape)
+    xe, ye = pd.edges("actions")
+    assert xe[ix] < 1800 / 1852.5 <= xe[ix + 1]  # prograde: right-hand side
+    assert ye[iy] < -47.5 / 1852.5 <= ye[iy + 1]
+
+    # Rows that don't match the parquet file are never mixed up: that file is
+    # left out of the actions map only (velocity maps unaffected)
+    write_actions(target, ids[::-1], flags)
+    with pytest.raises(ValueError, match="do not match"):
+        pd.action_diamond(target, ids, np.ones(len(ids), bool))
+    bad, _, k_bad = pd.kinematics_file("dr4", path, actions_dir=actions_dir)
+    assert bad["actions"].sum() == 0 and k_bad == k
+    np.testing.assert_array_equal(bad["toomre"], hists["toomre"])

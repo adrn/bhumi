@@ -53,18 +53,37 @@ Settings are read from environment variables:
 | Variable                | Meaning                                    | Default                              |
 | ----------------------- | ------------------------------------------ | ------------------------------------ |
 | `BHUMI_RELEASES`        | Comma-separated enabled releases           | `dr3`                                |
-| `BHUMI_DEFAULT_RELEASE` | Release that `/` redirects to              | latest enabled release               |
+| `BHUMI_DEFAULT_RELEASE` | Release that `/` redirects to              | latest public release                |
+| `BHUMI_DR4_PUBLIC_AT`   | Embargo: hide DR4 until this time (ISO 8601 with UTC offset) | unset (public now)   |
 | `BHUMI_DR3_ROOT`        | DR3 HDF5 root (alias `BHUMI_GAIA_DATA_ROOT`) | `/mnt/ceph/users/gaia/dr3/hdf5`    |
 | `BHUMI_DR4_ROOT`        | DR4 parquet root                           | `/mnt/ceph/users/gaia/dr4`           |
 | `BHUMI_ANDRAE_CATALOG`  | Andrae+2023 catalog (HDF5, sorted by id)   | see `src/bhumi/config.py`            |
 | `BHUMI_ZHANG_CATALOG`   | Zhang+2023 catalog (HDF5, sorted by id)    | see `src/bhumi/config.py`            |
-| `BHUMI_DR4_ACTIONS_CATALOG` | DR4 orbital-actions catalog (optional; see `TODO.md`) | unset (no actions shown) |
+| `BHUMI_DR4_ACTIONS_CATALOG` | DR4 orbital-actions catalog (combined HDF5); empty = off | the VAC on the DR4 mirror |
 
 For example, to serve both releases with `/` pointing to DR4:
 
 ```sh
 export BHUMI_RELEASES=dr3,dr4
 ```
+
+### Scheduled release (embargo)
+
+To deploy ahead of a data release and have it go public by itself, set the
+release time with an explicit UTC offset:
+
+```sh
+export BHUMI_RELEASES=dr3,dr4
+export BHUMI_DR4_PUBLIC_AT=2026-12-02T06:00:00-05:00   # 6 AM US Eastern
+```
+
+Until then every URL under `/dr4` and `/static/dr4` returns 404, `/`
+redirects to DR3, and DR3 pages show no DR4 tab, counterparts or search
+mappings. From that moment the running server serves DR4 and `/` redirects
+to it, with no restart (visibility is checked on every request; embargoed
+responses are sent with `Cache-Control: no-store`). The data must already be
+mounted; it is warmed up at startup. A time without a UTC offset is refused
+at startup. Check the server clock (`date -u`) after deploying.
 
 ## Usage
 

@@ -234,10 +234,10 @@ class DR4Release(Release):
     ) -> None:
         super().__init__(vac=vac)
         self.root = Path(root)
-        # Orbital actions are looked up from a planned value-added catalog
-        # (TODO.md); the capability is on only when one is configured.
+        # Orbital actions come from the DR4 actions VAC (vac.ActionsCatalog);
+        # the capability is on only when the catalog file is readable.
         self.actions = actions
-        if actions is not None and actions.path is not None:
+        if actions is not None and actions.available:
             self.capabilities = type(self).capabilities | {CAP_ACTIONS}
 
     @cached_property
@@ -706,6 +706,7 @@ class DR4Release(Release):
             logger.error("%s secondary lookup failed for %d: %s", table, source_id, e)
             return None
 
+    @cached_by_source()  # page render and /api/orbit both look it up
     def get_actions(self, source_id: int) -> dict[str, Any] | None:
         return self.actions.lookup(source_id) if self.actions else None
 

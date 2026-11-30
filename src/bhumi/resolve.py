@@ -11,6 +11,10 @@ Resolution order:
    name resolver (SIMBAD); the object's Gaia identifier for the target
    release — or its DR3 identifier, mapped as in (2) — is used.
 
+``releases`` holds the releases public right now: a designation for any
+other release (e.g. an embargoed DR4) is not mapped — its cross-match is
+never consulted.
+
 Errors come back as a message for the user (e.g. when the name resolver is
 unavailable) rather than as exceptions.
 """
@@ -114,6 +118,9 @@ def _from_release(
     """Map ``sid`` in ``release`` to ``target`` (identity or cross-match)."""
     if release == target.name:
         res.source_id = sid
+        return res
+    if release not in releases:
+        res.error = f"{_label(release)} data are not available here."
         return res
     mapped = target.source_id_from(release, sid)
     if mapped is None and release in releases:

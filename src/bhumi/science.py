@@ -18,11 +18,12 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 # Galactocentric frame, shared by every release, the precomputed velocity
-# density maps (scripts/precompute_toomre_density.py) and the notebooks.
-# Solar position R0 = 8.275 kpc (GRAVITY 2021); solar velocity
-# [8.4, 251.0, 8.4] km/s; z_sun from astropy's v4.0 defaults (20.8 pc).
+# density maps (scripts/precompute_densities.py), the notebooks and the DR4
+# actions catalog (bhumi.vac.ActionsCatalog). Solar position R0 = 8.275 kpc
+# (GRAVITY 2021); solar velocity [8.4, 251.8, 8.4] km/s; z_sun from astropy's
+# v4.0 defaults (20.8 pc).
 GALCEN_DISTANCE_KPC = 8.275
-GALCEN_V_SUN_KMS = (8.4, 251.0, 8.4)
+GALCEN_V_SUN_KMS = (8.4, 251.8, 8.4)
 coord.galactocentric_frame_defaults.set("v4.0")
 GALCEN_FRAME = coord.Galactocentric(
     galcen_distance=GALCEN_DISTANCE_KPC * u.kpc,

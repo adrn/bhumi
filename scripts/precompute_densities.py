@@ -8,7 +8,11 @@ Maps (log10 counts on a 2D grid, written as JSON for Plotly heatmaps):
 * ``kinematics``: Galactocentric velocity diagrams of sources with parallax
   S/N > 5, proper motions and an RV, in the shared frame
   ``bhumi.science.GALCEN_FRAME``  →  ``toomre_density.json`` (−v_φ vs
-  √(v_R² + v_z²)) and ``sausage_density.json`` (spherical v_r vs −v_φ)
+  √(v_R² + v_z²)) and ``sausage_density.json`` (spherical v_r vs −v_φ);
+  for DR4 with the actions catalog (``bhumi.vac.ActionsCatalog``) also
+  ``actions_density.json``, the action diamond: J_φ/J_tot (prograde
+  positive) vs (J_z − J_R)/J_tot, from the per-file catalog HDF5 files that
+  match each GaiaSourceWithRv file row for row
 
 The maps are log-density backgrounds, so by default only an evenly spaced
 sample of ~300 files per table is read. Files are in HEALPix order, so this
@@ -32,6 +36,7 @@ import os
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -50,8 +55,10 @@ GRIDS = {
     "toomre": ((-150, 450), (0, 400), 2.0, 2.0),
     # x = spherical v_r, y = −v_φ
     "sausage": ((-400, 400), (-400, 400), 2.0, 2.0),
+    # x = J_φ/J_tot (prograde > 0), y = (J_z − J_R)/J_tot
+    "actions": ((-1.0, 1.0), (-1.0, 1.0), 0.01, 0.01),
 }
-MAP_OUTPUTS = {"cmd": ["cmd"], "kinematics": ["toomre", "sausage"]}
+MAP_OUTPUTS = {"cmd": ["cmd"], "kinematics": ["toomre", "sausage", "actions"]}
 CMD_PARALLAX_SNR = 8.0
 KINEMATICS_PARALLAX_SNR = 5.0
 
@@ -94,7 +101,37 @@ def cmd_file(release: str, path: Path) -> tuple[dict[str, np.ndarray], int, int]
     return {"cmd": h}, len(good), int(good.sum())
 
 
-def kinematics_file(release: str, path: Path) -> tuple[dict[str, np.ndarray], int, int]:
+def actions_file_for(path: Path, actions_dir: Path) -> Path:
+    """Per-file actions HDF5 matching a GaiaSourceWithRv parquet file.
+
+    ``.../GaiaSourceWithRv/data/region=R/sector_S/GaiaSourceWithRv_R_S_K.parquet``
+    → ``<actions_dir>/region=R/sector_S/GaiaSourceWithRv_R_S_K-actions.hdf5``
+    """
+    rel = str(path).split("/data/", 1)[1]
+    return actions_dir / rel.replace(".parquet", "-actions.hdf5")
+
+
+def action_diamond(path: Path, source_id: np.ndarray, good: np.ndarray) -> np.ndarray:
+    """Action-diamond histogram of the ``good`` rows (catalog flag 0 only)."""
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        if not np.array_equal(f["source_id"][:], source_id):
+            raise ValueError(f"{path.name}: rows do not match the parquet file")
+        j = f["actions"][:]
+        flags = f["flags"][:]
+    j_r, j_phi, j_z = j[:, 0], j[:, 1], j[:, 2]
+    j_tot = j_r + np.abs(j_phi) + j_z
+    ok = good & (flags == 0) & np.all(np.isfinite(j), axis=1) & (j_tot > 0)
+    xe, ye = edges("actions")
+    x = -j_phi[ok] / j_tot[ok]  # prograde positive (catalog L_z < 0 for prograde)
+    y = (j_z[ok] - j_r[ok]) / j_tot[ok]
+    return np.histogram2d(y, x, bins=[ye, xe])[0]
+
+
+def kinematics_file(
+    release: str, path: Path, actions_dir: Path | None = None
+) -> tuple[dict[str, np.ndarray], int, int]:
     import astropy.coordinates as coord
     import astropy.units as u
 
@@ -109,6 +146,8 @@ def kinematics_file(release: str, path: Path) -> tuple[dict[str, np.ndarray], in
         "pmdec",
         "radial_velocity",
     ]
+    if actions_dir is not None:
+        cols.append("source_id")
     d = read_columns(release, path, cols)
     good = (
         _good_parallax(d, KINEMATICS_PARALLAX_SNR)
@@ -117,6 +156,15 @@ def kinematics_file(release: str, path: Path) -> tuple[dict[str, np.ndarray], in
         & np.isfinite(d["radial_velocity"])
     )
     hists = {"toomre": empty_hist("toomre"), "sausage": empty_hist("sausage")}
+    if actions_dir is not None:
+        try:
+            hists["actions"] = action_diamond(
+                actions_file_for(path, actions_dir), d["source_id"], good
+            )
+        except (OSError, ValueError, KeyError) as e:
+            # A bad catalog file only drops this file from the actions map
+            print(f"  WARNING actions skipped: {e}", file=sys.stderr)
+            hists["actions"] = empty_hist("actions")
     if good.any():
         sc = coord.SkyCoord(
             ra=d["ra"][good] * u.deg,
@@ -163,6 +211,13 @@ def write_density(path: Path, name: str, hist: np.ndarray) -> None:
 
 def run_map(args, settings: Settings, map_name: str) -> None:
     func, subset = FILE_FUNCS[map_name]
+    outputs = list(MAP_OUTPUTS[map_name])
+    if map_name == "kinematics":
+        catalog = settings.dr4_actions_catalog if args.release == "dr4" else None
+        if catalog is not None and catalog.exists():
+            func = partial(func, actions_dir=catalog.parent)
+        else:
+            outputs.remove("actions")
     files = list_files(settings, args.release, subset)
     if args.sample_files and args.sample_files < len(files):
         # Evenly spaced over the HEALPix-ordered list → uniform sky coverage
@@ -172,7 +227,7 @@ def run_map(args, settings: Settings, map_name: str) -> None:
         f"[{map_name}] {len(files)} files ({args.release}, subset={subset}), {args.workers} workers"
     )
 
-    totals = {name: empty_hist(name) for name in MAP_OUTPUTS[map_name]}
+    totals = {name: empty_hist(name) for name in outputs}
     n_rows = n_sel = n_err = 0
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=args.workers) as pool:

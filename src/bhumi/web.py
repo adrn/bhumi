@@ -8,6 +8,7 @@ I/O and computation in its thread pool instead of on the event loop.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
@@ -44,6 +45,24 @@ def _safe(what: str, source_id: int, fn, *args) -> Any:
         return None
 
 
+def apply_catalog_orbit(
+    params: dict[str, Any] | None, actions: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Orbit parameters, with the actions catalog's values where it has them.
+
+    The catalog's pericentre, apocentre, eccentricity and z_max replace the
+    values from the integrated orbit (the page shows one set), and its
+    guiding radius is added; ``source`` says which set it is. Returns a new
+    dict (``params`` is not modified).
+    """
+    if params is None:
+        return None
+    orbit = (actions or {}).get("orbit")
+    if not orbit:
+        return {**params, "source": "integrated"}
+    return {**params, **orbit, "source": "catalog"}
+
+
 def release_links(
     current: Release,
     all_releases: dict[str, Release],
@@ -69,17 +88,25 @@ def release_links(
 def make_release_router(
     release: Release,
     templates: Jinja2Templates,
-    all_releases: dict[str, Release],
+    visible_releases: Callable[[], dict[str, Release]],
 ) -> APIRouter:
-    """Build the page + API routes for one release."""
+    """Build the page + API routes for one release.
+
+    ``visible_releases()`` gives the releases public right now (embargoed
+    ones are left out; see ``bhumi.app``). It is called per request, so a
+    release appears in links, cross-matches and search when its embargo ends.
+    """
     router = APIRouter()
-    base_ctx = {
-        "release": release,
-        "releases": all_releases,
-        "url_base": f"/{release.name}",
-        "api_base": f"/{release.name}/api",
-        "release_links": release_links(release, all_releases),
-    }
+
+    def base_ctx() -> dict[str, Any]:
+        visible = visible_releases()
+        return {
+            "release": release,
+            "releases": visible,
+            "url_base": f"/{release.name}",
+            "api_base": f"/{release.name}/api",
+            "release_links": release_links(release, visible),
+        }
 
     def _get_source_or_404(source_id: int) -> dict[str, Any]:
         source = release.get_source(source_id)
@@ -104,18 +131,20 @@ def make_release_router(
         (see ``bhumi.resolve``) and redirected to ``?source_id=…&from=…``.
         A non-numeric ``source_id`` is treated like ``q``.
         """
+        ctx = base_ctx()
+        visible = ctx["releases"]
         text = q if q is not None else source_id
         if text is None:
-            return templates.TemplateResponse(request, "index.html", base_ctx)
+            return templates.TemplateResponse(request, "index.html", ctx)
 
         sid = parse_source_id(text)
         if q is not None or sid is None:
-            res = resolve(text, release, all_releases)
+            res = resolve(text, release, visible)
             if not res.ok:
                 return templates.TemplateResponse(
                     request,
                     "index.html",
-                    {**base_ctx, "error": res.error, "query": text},
+                    {**ctx, "error": res.error, "query": text},
                 )
             params = {"source_id": res.source_id}
             if parse_source_id(text) is None:
@@ -130,7 +159,7 @@ def make_release_router(
                 request,
                 "index.html",
                 {
-                    **base_ctx,
+                    **ctx,
                     "error": f"Source ID {sid} not found in the {release.label} data.",
                 },
             )
@@ -147,6 +176,8 @@ def make_release_router(
         nss_orbit = _safe("NSS orbit", sid, release.get_nss_orbit, sid)
         nss = _safe("NSS", sid, release.get_nss, sid) if release.has(CAP_NSS) else None
         crossmatch = _safe("Cross-match", sid, release.get_crossmatch, sid)
+        if crossmatch and crossmatch.get("release") not in visible:
+            crossmatch = None  # counterpart release is embargoed
 
         # Orbit computed server-side for the narrative description
         galcen = orbit_params = None
@@ -155,7 +186,12 @@ def make_release_router(
                 galcen = science.compute_galactocentric(enriched)
                 orbit_result = science.compute_orbit(enriched)
                 if orbit_result is not None:
-                    orbit_params = orbit_result["params"]
+                    actions = (
+                        _safe("Actions", sid, release.get_actions, sid)
+                        if release.has(CAP_ACTIONS)
+                        else None
+                    )
+                    orbit_params = apply_catalog_orbit(orbit_result["params"], actions)
             except Exception:
                 logger.exception("Server-side orbit failed for %d", sid)
 
@@ -165,7 +201,7 @@ def make_release_router(
             request,
             "source.html",
             {
-                **base_ctx,
+                **ctx,
                 "source": enriched,
                 "source_id": sid,
                 "andrae": vac.get("andrae"),
@@ -178,7 +214,7 @@ def make_release_router(
                 "nss": nss,
                 "crossmatch": crossmatch,
                 "resolved_from": resolved_from,
-                "release_links": release_links(release, all_releases, crossmatch),
+                "release_links": release_links(release, visible, crossmatch),
                 "narrative": narrative,
             },
         )
@@ -188,7 +224,7 @@ def make_release_router(
     @router.get("/api/resolve")
     def api_resolve(q: str) -> dict:
         """Resolve a source_id, Gaia designation, or object name (see bhumi.resolve)."""
-        res = resolve(q, release, all_releases)
+        res = resolve(q, release, visible_releases())
         return {
             "query": res.query,
             "source_id": str(res.source_id) if res.ok else None,
@@ -319,6 +355,7 @@ def make_release_router(
             if release.has(CAP_ACTIONS)
             else None
         )
+        orbit = {**orbit, "params": apply_catalog_orbit(orbit["params"], actions)}
         return {"galactocentric": galcen, "orbit": orbit, "actions": actions}
 
     @router.get("/api/notebook/{source_id}")

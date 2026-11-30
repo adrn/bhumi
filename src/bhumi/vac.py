@@ -129,30 +129,43 @@ class ValueAddedCatalogs:
 
 
 class ActionsCatalog:
-    """Orbital actions from a precomputed value-added catalog (lookup only).
+    """Orbital actions and orbit parameters from the DR4 actions VAC (lookup only).
 
-    Planned: a catalog of actions for all DR4 stars with RVs, computed once
-    the data are public (see TODO.md). Until it exists the web app shows no
-    actions. Expected format (adjust the class constants if it differs):
+    The catalog (``GaiaSourceWithRv_actions_Price-Whelan`` on the DR4 mirror)
+    covers every DR4 source with an RV. It was computed with gala's Stäckel
+    fudge in ``MilkyWayPotential(version="v2")`` and the same Galactocentric
+    frame as the app (``bhumi.science.GALCEN_FRAME``; the file attributes
+    record both). Format of the combined HDF5 file, one row per source:
 
-    * HDF5 file with 1-D datasets of equal length
     * ``source_id``: DR4 source_id, int64, sorted ascending
-    * ``J_R``, ``J_phi``, ``J_z``: actions in kpc km/s (J_phi = L_z)
-    * optional ``J_R_err``, ``J_phi_err``, ``J_z_err``
+    * ``actions`` (N, 3): J_R, J_φ, J_z in kpc km/s. J_φ = L_z, negative for
+      prograde orbits (astropy's sign convention)
+    * ``r_per``, ``r_apo``, ``z_max``, ``R_guide`` (kpc), ``ecc``
+    * ``flags``: 0 = computed; any other value = not computed (NaN values).
+      The meanings of the non-zero values are not documented, so they are
+      shown as numbers only.
+    * also ``freqs``, ``angles``, ``E``, ``L``, ``xyz``, ``vxyz`` (unused)
 
-    The actions should be computed in the app's Galactocentric frame and
-    potential (``bhumi.science.GALCEN_FRAME``, ``MW_POTENTIAL``) so they are
-    consistent with the orbits shown on the page.
+    The same rows also exist per DR4 ``GaiaSourceWithRv`` file under
+    ``region=…/sector_…/``, used by ``scripts/precompute_densities.py``.
     """
 
     KEY = "source_id"
-    # (dataset name, display label markup)
+    UNIT = "kpc km/s"
+    # (key, display label markup), in the order of the `actions` columns
     ACTIONS = [
         ("J_R", "J<sub>R</sub>"),
         ("J_phi", "J<sub>φ</sub> = L<sub>z</sub>"),
         ("J_z", "J<sub>z</sub>"),
     ]
-    UNIT = "kpc km/s"
+    # catalog dataset → key of science.compute_orbit's params (+ rounding)
+    ORBIT = [
+        ("r_per", "pericenter_kpc", 3),
+        ("r_apo", "apocenter_kpc", 3),
+        ("ecc", "eccentricity", 4),
+        ("z_max", "zmax_kpc", 3),
+        ("R_guide", "rguide_kpc", 3),
+    ]
 
     def __init__(self, path: Path | None) -> None:
         self.path = Path(path) if path else None
@@ -163,7 +176,18 @@ class ActionsCatalog:
         return self._file is not None and self._file.available
 
     def lookup(self, source_id: int) -> dict[str, Any] | None:
-        """Actions for one source as display rows, or None if absent."""
+        """Catalog entry for one source, or None if it is not in the catalog.
+
+        Returns a dict with keys:
+            'flag': catalog flag (0 = computed)
+            'actions': {J_R, J_phi, J_z} (kpc km/s), or None if not computed
+            'orbit': {pericenter_kpc, apocenter_kpc, eccentricity, zmax_kpc,
+                rguide_kpc}, or None
+            'diamond': {x: J_φ/J_tot with prograde positive (−L_z/J_tot),
+                y: (J_z − J_R)/J_tot}, J_tot = J_R + |J_φ| + J_z; or None
+            'rows': action display rows ({key, label, value, error})
+            'unit': action unit
+        """
         if not self.available:
             return None
         try:
@@ -171,16 +195,38 @@ class ActionsCatalog:
             pos = find_in_sorted_dataset(f[self.KEY], source_id)
             if pos is None:
                 return None
-            rows = []
-            for name, label in self.ACTIONS:
-                if name not in f:
-                    continue
-                value = _clean(f[name][pos])
-                if value is None:
-                    continue
-                err = _clean(f[f"{name}_err"][pos]) if f"{name}_err" in f else None
-                rows.append({"key": name, "label": label, "value": value, "error": err})
-            return {"rows": rows, "unit": self.UNIT} if rows else None
+            flag = int(f["flags"][pos]) if "flags" in f else 0
+            out: dict[str, Any] = {
+                "flag": flag,
+                "actions": None,
+                "orbit": None,
+                "diamond": None,
+                "rows": [],
+                "unit": self.UNIT,
+            }
+            j = np.asarray(f["actions"][pos], dtype=float)
+            if flag != 0 or not np.all(np.isfinite(j)):
+                return out
+            j_r, j_phi, j_z = (float(v) for v in j)
+            out["actions"] = {"J_R": j_r, "J_phi": j_phi, "J_z": j_z}
+            out["rows"] = [
+                {"key": key, "label": label, "value": round(v, 4), "error": None}
+                for (key, label), v in zip(self.ACTIONS, (j_r, j_phi, j_z))
+            ]
+            j_tot = j_r + abs(j_phi) + j_z
+            if j_tot > 0:
+                out["diamond"] = {
+                    "x": round(-j_phi / j_tot, 5),
+                    "y": round((j_z - j_r) / j_tot, 5),
+                }
+            orbit = {
+                key: _clean(f[name][pos], nd)
+                for name, key, nd in self.ORBIT
+                if name in f
+            }
+            if orbit and all(v is not None for v in orbit.values()):
+                out["orbit"] = orbit
+            return out
         except Exception as e:
             logger.error("Actions lookup failed for %d: %s", source_id, e)
             return None

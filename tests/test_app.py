@@ -148,8 +148,9 @@ def test_orbit_endpoints(client, dr3_ids):
     sid = int(dr3_ids[2])  # positive parallax, has RV
     orbit = client.get(f"/dr3/api/orbit/{sid}").json()
     assert set(orbit["orbit"]["params"]) == {
-        "pericenter_kpc", "apocenter_kpc", "eccentricity", "zmax_kpc"
+        "pericenter_kpc", "apocenter_kpc", "eccentricity", "zmax_kpc", "source"
     }  # fmt: skip
+    assert orbit["orbit"]["params"]["source"] == "integrated"  # no DR3 catalog
     assert client.get(f"/dr3/api/kinematics/{sid}").status_code == 200
     assert client.get(f"/dr3/api/orbit/{dr3_ids[3]}").status_code == 404  # no RV
 

@@ -697,7 +697,7 @@
       </section>
       {% endif %}
 
-      <!-- Non-single-star results (DR4) -->
+      <!-- Non-single-star results (releases with the nss capability) -->
       {% if nss %}
       <section class="card" id="section-nss">
         <h2>Non-Single Star</h2>
@@ -807,7 +807,20 @@
 
         <div id="orbit-params-section" style="display: none">
           <h3>Orbital Parameters</h3>
+          {% if release.has("actions") %}
+          <div class="two-col-grid">
+            <div>
+              <table class="data-table" id="orbit-params"></table>
+              <p class="note" id="orbit-params-note"></p>
+            </div>
+            <div class="plot-wrapper" id="action-diamond-wrapper" style="display: none">
+              <span class="plot-info">i<span class="plot-info-tooltip">The action diamond: J<sub>φ</sub>/J<sub>tot</sub> (prograde to the right) vs. (J<sub>z</sub> − J<sub>R</sub>)/J<sub>tot</sub>, with J<sub>tot</sub> = J<sub>R</sub> + |J<sub>φ</sub>| + J<sub>z</sub>. Disk stars sit near the right corner, radial (e.g. Gaia–Enceladus) orbits near the bottom, polar orbits near the top. Background density: {{ release.label }} sources with parallax S/N &gt; 5 and catalog actions (a sky-uniform sample).</span></span>
+              <div id="action-diamond-plot" class="plot-container"></div>
+            </div>
+          </div>
+          {% else %}
           <table class="data-table" id="orbit-params"></table>
+          {% endif %}
         </div>
       </section>
       {% endif %}

@@ -877,9 +877,9 @@ async function loadKinematics() {
   const vPerp = Math.sqrt(vR * vR + vZ * vZ);
 
   // Reference circles of constant |v - v_LSR|
-  // LSR: solar v_y (251 km/s, see science.GALCEN_V_SUN_KMS) minus the
-  // Sun's peculiar V (~12 km/s) → -v_phi ≈ 239 km/s
-  const negVPhiLSR = 239;
+  // LSR: solar v_y (251.8 km/s, see science.GALCEN_V_SUN_KMS) minus the
+  // Sun's peculiar V (~12 km/s) → -v_phi ≈ 240 km/s
+  const negVPhiLSR = 240;
   const circleAngles = [];
   for (let a = 0; a <= 360; a += 2) circleAngles.push((a * Math.PI) / 180);
   const refCircles = [50, 100, 150].map((radius) => ({
@@ -996,9 +996,12 @@ async function loadKinematics() {
 // Orbit
 // ---------------------------------------------------------------------------
 
-/** Table rows for orbital actions ({rows, unit} from the API), or []. */
+/** Table rows for orbital actions ({flag, rows, unit} from the API), or []. */
 function actionRows(actions) {
-  if (!actions || !actions.rows) return [];
+  if (!actions) return [];
+  if (actions.flag !== 0 || !actions.rows || !actions.rows.length) {
+    return [["Actions", `not computed (catalog flag ${actions.flag})`]];
+  }
   return actions.rows.map((r) => {
     const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toPrecision(3));
     const err = r.error !== null && r.error !== undefined ? ` ± ${fmt(r.error)}` : "";
@@ -1112,16 +1115,93 @@ async function loadOrbit() {
     { responsive: true },
   );
 
-  // Orbital parameters
+  // Orbital parameters: from the DR4 actions catalog when it has the star
+  // (op.source === "catalog"), else from the integrated orbit
   const op = data.orbit.params;
-  document.getElementById("orbit-params").innerHTML = buildTableHTML([
+  const rows = [
     ["Pericenter", `${op.pericenter_kpc} kpc`],
     ["Apocenter", `${op.apocenter_kpc} kpc`],
     ["Eccentricity", `${op.eccentricity}`],
     ["z<sub>max</sub>", `${op.zmax_kpc} kpc`],
-    // Orbital actions, looked up from a value-added catalog when available
-    ...actionRows(data.actions),
-  ]);
+  ];
+  if (op.rguide_kpc !== undefined && op.rguide_kpc !== null) {
+    rows.push(["Guiding radius R<sub>g</sub>", `${op.rguide_kpc} kpc`]);
+  }
+  rows.push(...actionRows(data.actions));
+  document.getElementById("orbit-params").innerHTML = buildTableHTML(rows);
+
+  const note = document.getElementById("orbit-params-note");
+  if (note) {
+    note.textContent =
+      op.source === "catalog"
+        ? "Orbital parameters and actions from the DR4 actions catalog (Stäckel fudge, gala)."
+        : "Orbital parameters from the integrated orbit above.";
+  }
+  if (data.actions && data.actions.diamond) {
+    renderActionDiamond(data.actions.diamond);
+  }
+}
+
+/** Action diamond: J_phi/J_tot (prograde > 0) vs (J_z - J_R)/J_tot. */
+async function renderActionDiamond(point) {
+  const wrapper = document.getElementById("action-diamond-wrapper");
+  if (!wrapper) return;
+  wrapper.style.display = "block";
+  const density = await fetchDensity(`/static/${RELEASE}/actions_density.json`);
+
+  const traces = [];
+  const heatmap = makeDensityHeatmap(density);
+  if (heatmap) traces.push(heatmap);
+  traces.push({
+    x: [1, 0, -1, 0, 1],
+    y: [0, 1, 0, -1, 0],
+    mode: "lines",
+    type: "scatter",
+    line: { color: PLOTLY_DIM, width: 1 },
+    hoverinfo: "skip",
+    showlegend: false,
+  });
+  traces.push({
+    x: [point.x],
+    y: [point.y],
+    mode: "markers",
+    type: "scatter",
+    marker: {
+      color: PLOTLY_HIGHLIGHT,
+      size: 10,
+      symbol: "star",
+      line: { color: "#fff", width: 1 },
+    },
+    name: "This source",
+    hovertemplate: "J<sub>φ</sub>/J<sub>tot</sub> = %{x:.3f}<br>(J<sub>z</sub> − J<sub>R</sub>)/J<sub>tot</sub> = %{y:.3f}<extra></extra>",
+    showlegend: false,
+  });
+
+  const xLabel = "J<sub>\u03C6</sub>/J<sub>tot</sub>  (prograde \u2192)";
+  const yLabel = "(J<sub>z</sub> \u2212 J<sub>R</sub>)/J<sub>tot</sub>";
+  Plotly.newPlot(
+    "action-diamond-plot",
+    traces,
+    baseLayout("Action Diamond", xLabel, yLabel, {
+      xaxis: {
+        title: xLabel,
+        range: [-1.05, 1.05],
+        gridcolor: PLOTLY_GRID,
+        zerolinecolor: PLOTLY_DIM,
+        color: PLOTLY_DIM,
+      },
+      yaxis: {
+        title: yLabel,
+        range: [-1.05, 1.05],
+        scaleanchor: "x",
+        gridcolor: PLOTLY_GRID,
+        zerolinecolor: PLOTLY_DIM,
+        color: PLOTLY_DIM,
+      },
+      height: 400,
+    }),
+    { responsive: true },
+  );
 }
 
 // ---------------------------------------------------------------------------

@@ -51,4 +51,4 @@ def test_dr3_notebook_compiles_and_uses_datalink(dr3_root, dr3_ids):
     assert "launch_job_async" in text and "Gaia.launch_job(" not in text
     assert "datalink_spectrum(" in text and "rvs_mean_spectrum" not in text
     assert "xp_sampled_mean_spectrum" not in text
-    assert "galcen_v_sun=[8.4, 251.0, 8.4]" in text
+    assert "galcen_v_sun=[8.4, 251.8, 8.4]" in text

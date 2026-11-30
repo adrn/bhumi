@@ -18,7 +18,7 @@ def _src(**kw):
 def test_galcen_frame():
     f = science.GALCEN_FRAME
     assert f.galcen_distance.to_value("kpc") == pytest.approx(8.275)
-    assert f.galcen_v_sun.d_xyz.to_value("km/s") == pytest.approx([8.4, 251.0, 8.4])
+    assert f.galcen_v_sun.d_xyz.to_value("km/s") == pytest.approx([8.4, 251.8, 8.4])
 
 
 @pytest.mark.parametrize(

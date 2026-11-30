@@ -169,7 +169,8 @@ Environment variables:
   BHUMI_HOST             Host to bind to (default: 0.0.0.0)
   BHUMI_PORT             Port to listen on (default: 8000)
   BHUMI_RELEASES         Enabled data releases, e.g. "dr3,dr4" (default: dr3)
-  BHUMI_DEFAULT_RELEASE  Release that "/" redirects to (default: latest enabled)
+  BHUMI_DEFAULT_RELEASE  Release that "/" redirects to (default: latest public)
+  BHUMI_DR4_PUBLIC_AT    Hide DR4 until this time (ISO 8601 with UTC offset)
   (data-path variables are listed in the README)
 
 Examples:
