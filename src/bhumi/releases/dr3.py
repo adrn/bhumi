@@ -346,6 +346,19 @@ class DR3Release(Release):
             result[col] = round(val, 4) if isinstance(val, float) else val
         return result if any(v is not None for v in result.values()) else None
 
+    def get_stellar_params(self, source_id: int) -> dict[str, Any] | None:
+        """GSP-Phot T_eff and log g. Its [M/H] is left out: it has strong
+        systematics (Andrae et al. 2023)."""
+        values = self._ap_row(source_id)
+        if not values or values.get("teff_gspphot") is None:
+            return None
+        return {
+            "teff": values["teff_gspphot"],
+            "logg": values.get("logg_gspphot"),
+            "mh": None,
+            "origin": "Gaia DR3 GSP-Phot",
+        }
+
     def get_rvs_params(self, source_id: int) -> dict[str, Any] | None:
         """GSP-Spec parameters and abundances from AstrophysicalParameters."""
         values = self._ap_row(source_id)

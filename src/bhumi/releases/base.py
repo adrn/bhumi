@@ -171,6 +171,12 @@ class Release(ABC):
         """GSP-Spec parameters and abundances (see ``bhumi.gspspec``), or None."""
         return None
 
+    def get_stellar_params(self, source_id: int) -> dict[str, Any] | None:
+        """The Gaia pipeline's own stellar parameters for the page narrative:
+        ``teff`` (K), ``logg``, ``mh`` (may be None), ``origin`` (plain text,
+        e.g. "Gaia DR3 GSP-Phot"), or None."""
+        return None
+
     def get_variability(self, source_id: int) -> dict[str, Any] | None:
         """``best_class_name``, ``best_class_description``, ``best_class_score``."""
         return None

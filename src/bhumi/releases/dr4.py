@@ -468,6 +468,18 @@ class DR4Release(Release):
         ]
         return {"rows": rows} if rows else None
 
+    def get_stellar_params(self, source_id: int) -> dict[str, Any] | None:
+        src = self.get_source(source_id)
+        if src is None or src.get("teff") is None:
+            return None
+        origin = src.get("ap_origin")
+        return {
+            "teff": src["teff"],
+            "logg": src.get("logg"),
+            "mh": src.get("mh"),
+            "origin": f"Gaia DR4 pipeline, {origin}" if origin else "Gaia DR4 pipeline",
+        }
+
     def get_rvs_params(self, source_id: int) -> dict[str, Any] | None:
         """GSP-Spec parameters (ApRvs) and abundances (ApChem)."""
         values: dict[str, Any] = {}

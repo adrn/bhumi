@@ -153,6 +153,8 @@ def build_rvs_params(row: dict[str, Any], release: str = "") -> dict[str, Any] |
             continue
         parameters.append(
             {
+                "key": name,
+                "number": value,  # raw value (e.g. for the page narrative)
                 "label": Markup(label),
                 "value": fmt % value,
                 "lower": fmt % lower if lower is not None else None,

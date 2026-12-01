@@ -194,6 +194,8 @@ def test_dr4_pages(both, dr4_ids, dr3_ids):
     assert f'href="/dr3/?source_id={dr3_ids[4]}"' in html
     assert "Value-added catalog values are for the matched Gaia DR3 source" in html
     assert "(&lt;b&gt;Aeneas&lt;/b&gt;)" in html  # escaped, not rendered as markup
+    narrative = html.split('<div class="narrative">')[1].split("</div>")[0]
+    assert "T<sub>eff</sub> ≈" in narrative and "<b>Aeneas" not in narrative
     assert 'id="ts-epoch_astrom"' in html and 'id="xp-section"' not in html
 
     html = client.get(f"/dr4/?source_id={dr4_ids[0]}").text

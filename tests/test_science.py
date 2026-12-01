@@ -139,5 +139,3 @@ def test_unbound_orbit_is_flagged_and_json_safe():
     unc = science.compute_orbit_uncertainty(src, n=20)
     assert unc["unbound_fraction"] == 1.0
     assert all(v is None for v in unc["params"].values())
-    text = science.generate_narrative(None, None, orbit["params"], "unbound")
-    assert "unbound orbit" in text

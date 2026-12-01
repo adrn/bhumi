@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from bhumi import export, notebook, science
+from bhumi import export, narrative, notebook, science
 from bhumi.releases.base import (
     CAP_DOWNLOAD,
     CAP_NSS,
@@ -181,7 +181,7 @@ def make_release_router(
             crossmatch = None  # counterpart release is embargoed
 
         # Orbit computed server-side for the narrative description
-        galcen = orbit_params = binding_status = None
+        galcen = orbit_params = binding = None
         if enriched.get("has_6d"):
             try:
                 galcen = science.compute_galactocentric(enriched)
@@ -193,12 +193,24 @@ def make_release_router(
                         else None
                     )
                     orbit_params = apply_catalog_orbit(orbit_result["params"], actions)
-                    binding_status = orbit_result["binding"]["status"]
+                    binding = orbit_result["binding"]
             except Exception:
                 logger.exception("Server-side orbit failed for %d", sid)
 
-        narrative = science.generate_narrative(
-            vac.get("zhang"), galcen, orbit_params, binding_status
+        stellar = narrative.pick_stellar_params(
+            rvs_params,
+            vac.get("zhang"),
+            vac.get("andrae"),
+            _safe("Stellar params", sid, release.get_stellar_params, sid),
+        )
+        description = narrative.describe_source(
+            enriched,
+            stellar=stellar,
+            galcen=galcen,
+            orbit_params=orbit_params,
+            binding=binding,
+            nss_orbit=nss_orbit,
+            variability=variability,
         )
 
         return templates.TemplateResponse(
@@ -219,7 +231,7 @@ def make_release_router(
                 "crossmatch": crossmatch,
                 "resolved_from": resolved_from,
                 "release_links": release_links(release, visible, crossmatch),
-                "narrative": narrative,
+                "narrative": description,
             },
         )
 
