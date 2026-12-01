@@ -13,10 +13,11 @@ Environment variables:
     BHUMI_DR4_ROOT         Gaia DR4 parquet root (default: /mnt/ceph/users/gaia/dr4).
     BHUMI_ANDRAE_CATALOG   Andrae+2023 catalog (sorted HDF5).
     BHUMI_ZHANG_CATALOG    Zhang, Green & Rix 2023 catalog (sorted HDF5).
-    BHUMI_DR4_ACTIONS_CATALOG  DR4 orbital-actions catalog (combined, sorted HDF5;
-                           see bhumi.vac.ActionsCatalog). Default: the VAC on the
-                           DR4 mirror; empty → no actions. A missing file also
-                           means no actions.
+    BHUMI_DR4_ACTIONS_CATALOG  DR4 orbital-actions catalog directory (parquet,
+                           file-for-file with GaiaSourceWithRv; see
+                           bhumi.vac.ActionsCatalog). Default: the VAC on the
+                           DR4 mirror; empty → no actions. A missing directory
+                           also means no actions.
 
 BHUMI_GAIA_DATA_ROOT is accepted as a legacy alias for BHUMI_DR3_ROOT.
 """
@@ -37,10 +38,7 @@ DEFAULT_PUBLIC_AT = {"dr4": "2026-12-02T06:00:00-05:00"}  # 6 AM US Eastern
 _DEFAULT_DR3_ROOT = "/mnt/ceph/users/gaia/dr3/hdf5"
 _DEFAULT_DR4_ROOT = "/mnt/ceph/users/gaia/dr4"
 _DEFAULT_ANDRAE = "/mnt/home/apricewhelan/data/Gaia/vac/Andrae2023/table_1_catwise.hdf5"
-_DEFAULT_DR4_ACTIONS = (
-    "/mnt/ceph/users/gaia/dr4/value_added_catalogs/"
-    "GaiaSourceWithRv_actions_Price-Whelan/data/GaiaSourceWithRv-actions.hdf5"
-)
+_DEFAULT_DR4_ACTIONS = "/mnt/ceph/users/gaia/dr4/value_added_catalogs/GaiaSourceWithRv_actions_Price-Whelan"
 _DEFAULT_ZHANG = (
     "/mnt/home/apricewhelan/data/Gaia/vac/Zhang2023/stellar_params_catalog_all.h5"
 )

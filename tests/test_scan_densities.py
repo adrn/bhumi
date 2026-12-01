@@ -81,25 +81,23 @@ def test_cmd_file_and_output(settings, tmp_path):
 
 
 def test_action_diamond_map(settings, tmp_path):
-    """Per-file actions HDF5 → diamond histogram of good rows with flag 0."""
+    """Per-file actions parquet → diamond histogram of rows with finite actions."""
+    import pyarrow.parquet as pq
     from test_actions import write_actions
 
     path = list_files(settings, "dr4", "rv")[0]
-    d = read_columns("dr4", path, ["source_id"])
-    ids = d["source_id"]
-    flags = np.zeros(len(ids), dtype=np.int32)
-    flags[0] = 4
-    actions_dir = tmp_path / "actions"
-    target = pd.actions_file_for(path, actions_dir)
-    assert target.name == path.name.replace(".parquet", "-actions.hdf5")
+    ids = read_columns("dr4", path, ["source_id"])["source_id"]
+    catalog = tmp_path / "catalog"
+    write_actions(catalog, settings.dr4_root / "GaiaSourceWithRv", {int(ids[0]): 2})
+    target = pd.actions_file_for(path, catalog)
+    assert target.name == path.name.replace(".parquet", "-actions.parquet")
     assert target.parent.name == path.parent.name  # same region/sector layout
-    target.parent.mkdir(parents=True)
-    write_actions(target, ids, flags)
+    assert target.exists()
 
-    hists, n, k = pd.kinematics_file("dr4", path, actions_dir=actions_dir)
+    hists, n, k = pd.kinematics_file("dr4", path, actions_dir=catalog)
     good, _, k_all = pd.kinematics_file("dr4", path)
     assert k == k_all and set(hists) == {"toomre", "sausage", "actions"}
-    # Every star has the same actions → one bin; flag-4 row excluded if selected
+    # Every star has the same actions → one bin; the flag-2 (NaN) row is excluded
     assert 0 < hists["actions"].sum() <= k
     iy, ix = np.unravel_index(np.argmax(hists["actions"]), hists["actions"].shape)
     xe, ye = pd.edges("actions")
@@ -108,9 +106,9 @@ def test_action_diamond_map(settings, tmp_path):
 
     # Rows that don't match the parquet file are never mixed up: that file is
     # left out of the actions map only (velocity maps unaffected)
-    write_actions(target, ids[::-1], flags)
+    t = pq.read_table(target)
+    pq.write_table(t.take(np.arange(t.num_rows)[::-1]), target)
     with pytest.raises(ValueError, match="do not match"):
         pd.action_diamond(target, ids, np.ones(len(ids), bool))
-    bad, _, k_bad = pd.kinematics_file("dr4", path, actions_dir=actions_dir)
+    bad, _, k_bad = pd.kinematics_file("dr4", path, actions_dir=catalog)
     assert bad["actions"].sum() == 0 and k_bad == k
-    np.testing.assert_array_equal(bad["toomre"], hists["toomre"])

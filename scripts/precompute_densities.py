@@ -11,7 +11,7 @@ Maps (log10 counts on a 2D grid, written as JSON for Plotly heatmaps):
   √(v_R² + v_z²)) and ``sausage_density.json`` (spherical v_r vs −v_φ);
   for DR4 with the actions catalog (``bhumi.vac.ActionsCatalog``) also
   ``actions_density.json``, the action diamond: J_φ/J_tot (prograde
-  positive) vs (J_z − J_R)/J_tot, from the per-file catalog HDF5 files that
+  positive) vs (J_z − J_R)/J_tot, from the per-file catalog parquet files that
   match each GaiaSourceWithRv file row for row
 
 The maps are log-density backgrounds, so by default only an evenly spaced
@@ -101,28 +101,33 @@ def cmd_file(release: str, path: Path) -> tuple[dict[str, np.ndarray], int, int]
     return {"cmd": h}, len(good), int(good.sum())
 
 
-def actions_file_for(path: Path, actions_dir: Path) -> Path:
-    """Per-file actions HDF5 matching a GaiaSourceWithRv parquet file.
+def actions_file_for(path: Path, catalog_dir: Path) -> Path:
+    """Actions catalog file matching a GaiaSourceWithRv parquet file.
 
     ``.../GaiaSourceWithRv/data/region=R/sector_S/GaiaSourceWithRv_R_S_K.parquet``
-    → ``<actions_dir>/region=R/sector_S/GaiaSourceWithRv_R_S_K-actions.hdf5``
+    → ``<catalog_dir>/actions/region=R/sector_S/GaiaSourceWithRv_R_S_K-actions.parquet``
     """
     rel = str(path).split("/data/", 1)[1]
-    return actions_dir / rel.replace(".parquet", "-actions.hdf5")
+    return catalog_dir / "actions" / rel.replace(".parquet", "-actions.parquet")
 
 
 def action_diamond(path: Path, source_id: np.ndarray, good: np.ndarray) -> np.ndarray:
-    """Action-diamond histogram of the ``good`` rows (catalog flag 0 only)."""
-    import h5py
+    """Action-diamond histogram of the ``good`` rows (finite catalog actions only)."""
+    import pyarrow.parquet as pq
 
-    with h5py.File(path, "r") as f:
-        if not np.array_equal(f["source_id"][:], source_id):
-            raise ValueError(f"{path.name}: rows do not match the parquet file")
-        j = f["actions"][:]
-        flags = f["flags"][:]
+    t = pq.read_table(path, columns=["source_id", "J_R", "J_phi", "J_z", "flags"])
+    if not np.array_equal(t["source_id"].to_numpy(), source_id):
+        raise ValueError(f"{path.name}: rows do not match the parquet file")
+    j = np.column_stack(
+        [
+            t[c].to_numpy(zero_copy_only=False).astype(float)
+            for c in ("J_R", "J_phi", "J_z")
+        ]
+    )
+    flags = t["flags"].to_numpy(zero_copy_only=False)
     j_r, j_phi, j_z = j[:, 0], j[:, 1], j[:, 2]
     j_tot = j_r + np.abs(j_phi) + j_z
-    ok = good & (flags == 0) & np.all(np.isfinite(j), axis=1) & (j_tot > 0)
+    ok = good & (flags >= 0) & np.all(np.isfinite(j), axis=1) & (j_tot > 0)
     xe, ye = edges("actions")
     x = -j_phi[ok] / j_tot[ok]  # prograde positive (catalog L_z < 0 for prograde)
     y = (j_z[ok] - j_r[ok]) / j_tot[ok]
@@ -215,7 +220,7 @@ def run_map(args, settings: Settings, map_name: str) -> None:
     if map_name == "kinematics":
         catalog = settings.dr4_actions_catalog if args.release == "dr4" else None
         if catalog is not None and catalog.exists():
-            func = partial(func, actions_dir=catalog.parent)
+            func = partial(func, actions_dir=catalog)
         else:
             outputs.remove("actions")
     files = list_files(settings, args.release, subset)

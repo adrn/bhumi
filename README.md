@@ -59,7 +59,7 @@ Settings are read from environment variables:
 | `BHUMI_DR4_ROOT`        | DR4 parquet root                           | `/mnt/ceph/users/gaia/dr4`           |
 | `BHUMI_ANDRAE_CATALOG`  | Andrae+2023 catalog (HDF5, sorted by id)   | see `src/bhumi/config.py`            |
 | `BHUMI_ZHANG_CATALOG`   | Zhang+2023 catalog (HDF5, sorted by id)    | see `src/bhumi/config.py`            |
-| `BHUMI_DR4_ACTIONS_CATALOG` | DR4 orbital-actions catalog (combined HDF5); empty = off | the VAC on the DR4 mirror |
+| `BHUMI_DR4_ACTIONS_CATALOG` | DR4 orbital-actions catalog directory (parquet); empty = off | the VAC on the DR4 mirror |
 
 With no variables set, both releases are served and `/` points to DR4 (once
 it is public). For example, to serve DR3 only:

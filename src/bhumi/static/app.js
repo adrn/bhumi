@@ -1029,11 +1029,13 @@ async function loadKinematics() {
 // Orbit
 // ---------------------------------------------------------------------------
 
-/** Table rows for orbital actions ({flag, rows, unit} from the API), or []. */
+/** Table rows for orbital actions ({flag, flag_text, rows, unit} from the API), or []. */
 function actionRows(actions) {
   if (!actions) return [];
-  if (actions.flag !== 0 || !actions.rows || !actions.rows.length) {
-    return [["Actions", `not computed (catalog flag ${actions.flag})`]];
+  if (!actions.rows || !actions.rows.length) {
+    const why = actions.flag_text || `catalog flag ${actions.flag}`;
+    const esc = why.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    return [["Actions", `not computed (${esc})`]];
   }
   return actions.rows.map((r) => {
     const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toPrecision(3));

@@ -18,7 +18,10 @@ def build_releases(settings: Settings) -> dict[str, Release]:
         dr4 = DR4Release(
             settings.dr4_root,
             vac=vac,
-            actions=ActionsCatalog(settings.dr4_actions_catalog),
+            actions=ActionsCatalog(
+                settings.dr4_actions_catalog,
+                settings.dr4_root / "GaiaSourceWithRv",
+            ),
         )
     for name in settings.releases:
         if name == "dr3":
