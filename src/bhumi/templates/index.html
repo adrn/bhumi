@@ -1,12 +1,18 @@
 {% extends "base.html" %}
-{% from "_macros.html" import release_switcher %}
+{% from "_macros.html" import release_switcher, source_list_script %}
 
 {% block title %}Bhumi — interactive viewer for {{ release.label }} data{% endblock %}
 
 {% block body %}
+{% set from_list = requested_id is defined and requested_id is not none %}
 <div class="landing">
   <h1>Bhumi</h1>
   <p class="subtitle">An interactive viewer for {{ release.label }} data</p>
+  {% if from_list %}
+  {# A source_id that was not found: shown at the top, with the list bar #}
+  <nav class="source-list-bar" id="source-list-bar" aria-label="Your list of sources" hidden></nav>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% endif %}
   {% set measured = ["astrometry", "photometry", "spectra"] %}
   {% if release.has("epoch_phot") %}{% set _ = measured.append("epoch data") %}{% endif %}
   {% if release.has("nss") %}{% set _ = measured.append("binary-star solutions") %}{% endif %}
@@ -27,7 +33,7 @@
       value="{{ query or '' }}"
       placeholder="{{ release.label }} source_id, Gaia designation, or name"
       title="e.g. 414379239290221312, Gaia DR3 414379239290221312, or HD 4925"
-      autofocus
+      {% if not from_list %}autofocus{% endif %}
       required
       class="search-input"
     />
@@ -44,9 +50,28 @@
     {% endif %}
   </div>
 
-  {% if error %}
+  {% if error and not from_list %}
   <p class="error">{{ error }}</p>
   {% endif %}
+
+  <details class="source-list-upload">
+    <summary>Step through a list of sources</summary>
+    <form id="source-list-form">
+      <p class="note">
+        Paste or load up to {{ "{:,}".format(max_list_ids) }} {{ release.label }} source IDs
+        (or "{{ release.label }} …" designations), separated by spaces, commas or new lines.
+        The list stays in this browser; each page gets Previous / Next links (or use
+        the ← → keys).
+      </p>
+      <textarea name="ids" rows="5" spellcheck="false" placeholder="414379239290221312&#10;4045836657254766208&#10;…"></textarea>
+      <div class="source-list-actions">
+        <label class="ext-link-btn file-btn">Load a file (.txt, .csv)<input type="file" accept=".txt,.csv,.tsv,.dat,text/plain,text/csv" hidden /></label>
+        <button type="submit" class="search-btn">Start</button>
+      </div>
+      <p class="note" id="source-list-status" role="status"></p>
+    </form>
+  </details>
+  <p class="note source-list-resume" id="source-list-resume" hidden></p>
 
   <section class="about-data">
     <h2>About the data</h2>
@@ -70,6 +95,8 @@
 {% endblock %}
 
 {% block scripts %}
+{% set from_list = requested_id is defined and requested_id is not none %}
+{{ source_list_script(release, url_base, requested_id if from_list else none) }}
 <script>
   async function loadRandom(btn, endpoint) {
     const label = btn.textContent;

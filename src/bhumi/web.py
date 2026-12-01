@@ -162,6 +162,7 @@ def make_release_router(
                 {
                     **ctx,
                     "error": f"Source ID {sid} not found in the {release.label} data.",
+                    "requested_id": sid,  # keeps a source-list bar working
                 },
             )
 

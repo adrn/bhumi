@@ -959,3 +959,96 @@ code.flags {
     gap: 0.5rem;
   }
 }
+
+/* Stepping through a list of sources (static/source_list.js) */
+.source-list-upload {
+  max-width: 500px;
+  width: 100%;
+  margin-top: 1.25rem;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+
+.source-list-upload summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.source-list-upload form {
+  margin-top: 0.75rem;
+}
+
+.source-list-upload textarea {
+  width: 100%;
+  background: var(--card-bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  resize: vertical;
+}
+
+.source-list-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.file-btn {
+  cursor: pointer;
+}
+
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.source-list-resume {
+  margin-top: 0.75rem;
+}
+
+.source-list-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.9rem;
+}
+
+.source-list-bar[hidden] {
+  display: none;
+}
+
+.landing .source-list-bar {
+  margin-top: 1rem;
+  max-width: 500px;
+  width: 100%;
+}
+
+.source-list-bar .disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.source-list-position {
+  color: var(--text-dim);
+}
+
+.landing .source-list-bar + .error {
+  margin-bottom: 1rem;
+}

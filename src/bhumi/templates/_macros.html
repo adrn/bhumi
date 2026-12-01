@@ -53,3 +53,15 @@
 </details>
 {% endif %}
 {% endmacro %}
+
+{# Globals + script for stepping through a user's list of sources (static/source_list.js) #}
+{% macro source_list_script(release, url_base, current_id=none) %}
+<script>
+  const LIST_RELEASE = {{ release.name | tojson }};
+  const LIST_RELEASE_LABEL = {{ release.label | tojson }};
+  const LIST_URL_BASE = {{ url_base | tojson }};
+  const LIST_MAX_IDS = {{ max_list_ids }};
+  const LIST_CURRENT_ID = {{ (current_id | string if current_id is not none else none) | tojson }};
+</script>
+<script src="/static/source_list.js"></script>
+{% endmacro %}

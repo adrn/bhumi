@@ -38,6 +38,9 @@ from bhumi.releases.base import Release
 from bhumi.simbad import SIMBAD_WEB
 from bhumi.web import make_release_router
 
+# Most source_ids a visitor can step through as a list (static/source_list.js)
+MAX_LIST_IDS = 1000
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -132,6 +135,7 @@ def create_app(
     templates.env.globals["gaia_links"] = GAIA_LINKS
     templates.env.globals["simbad_web"] = SIMBAD_WEB
     templates.env.globals["n_kinematics_samples"] = science.N_KINEMATICS_SAMPLES
+    templates.env.globals["max_list_ids"] = MAX_LIST_IDS
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
     @app.middleware("http")

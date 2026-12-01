@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import release_switcher, param_table, all_fields %}
+{% from "_macros.html" import release_switcher, param_table, all_fields, source_list_script %}
 
 {% block title %}Bhumi — {{ release.label }} {{ source_id }}{% endblock %}
 
@@ -57,6 +57,7 @@
     </header>
 
     <main>
+      <nav class="source-list-bar" id="source-list-bar" aria-label="Your list of sources" hidden></nav>
       <div class="narrative">
         {% if resolved_from %}<p class="note resolved-from">Resolved from “{{ resolved_from }}”.</p>{% endif %}
         {% if narrative %}<p>{{ narrative }}</p>{% endif %}
@@ -855,4 +856,5 @@
       const SOURCE_DEC = {{ source.dec }};
     </script>
     <script src="/static/app.js"></script>
+    {{ source_list_script(release, url_base, source_id) }}
 {% endblock %}

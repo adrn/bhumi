@@ -322,3 +322,25 @@ def test_source_footer_credits_gaia(client, dr3_ids):
     html = client.get(f"/dr3/?source_id={dr3_ids[2]}").text
     assert f'<a href="{GAIA_LINKS["mission"]}"' in html and "ESA/Gaia/DPAC" in html
     assert f'href="{GAIA_LINKS["credits"]}"' in html
+
+
+def test_source_list_hooks(client, dr3_ids):
+    """Pages carry the list form / bar; stepping itself is in source_list.js."""
+    from bhumi.app import MAX_LIST_IDS
+
+    html = client.get("/dr3/").text
+    assert 'id="source-list-form"' in html and "/static/source_list.js" in html
+    assert f"const LIST_MAX_IDS = {MAX_LIST_IDS};" in html
+    assert "const LIST_CURRENT_ID = null;" in html
+    assert 'id="source-list-bar"' not in html  # landing page: no bar
+
+    sid = int(dr3_ids[2])
+    html = client.get(f"/dr3/?source_id={sid}").text
+    assert 'id="source-list-bar"' in html
+    assert f'const LIST_CURRENT_ID = "{sid}";' in html  # string: ids exceed 2^53
+
+    # Not-found pages keep the bar so the visitor can move on
+    html = client.get("/dr3/?source_id=12345").text
+    assert "not found" in html and 'id="source-list-bar"' in html
+    assert 'const LIST_CURRENT_ID = "12345";' in html
+    assert client.get("/static/source_list.js").status_code == 200
