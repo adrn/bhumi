@@ -12,6 +12,9 @@ from bhumi.storage.sorted_hdf5 import find_in_sorted_dataset
 
 def test_settings_defaults_and_env():
     s = Settings.from_env({})
+    assert s.releases == ("dr3", "dr4") and s.default_release == "dr4"
+
+    s = Settings.from_env({"BHUMI_RELEASES": "dr3"})
     assert s.releases == ("dr3",) and s.default_release == "dr3"
 
     s = Settings.from_env({"BHUMI_RELEASES": "dr3, DR4"})

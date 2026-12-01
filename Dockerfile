@@ -18,9 +18,9 @@ ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
 
 # Configuration via environment variables (see README "Configuration"):
-#   BHUMI_RELEASES         enabled releases, e.g. "dr3,dr4"          (default: dr3)
+#   BHUMI_RELEASES         enabled releases                          (default: dr3,dr4)
 #   BHUMI_DEFAULT_RELEASE  release that "/" redirects to             (default: latest public)
-#   BHUMI_DR4_PUBLIC_AT    hide DR4 until this time, e.g. 2026-12-02T06:00:00-05:00
+#   BHUMI_DR4_PUBLIC_AT    hide DR4 until this time (default: 2026-12-02T06:00:00-05:00; empty = public now)
 #   BHUMI_DR3_ROOT         DR3 HDF5 root   (default: /mnt/ceph/users/gaia/dr3/hdf5)
 #   BHUMI_DR4_ROOT         DR4 parquet root (default: /mnt/ceph/users/gaia/dr4)
 #   BHUMI_ANDRAE_CATALOG   Andrae+2023 sorted HDF5 catalog

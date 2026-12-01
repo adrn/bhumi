@@ -101,7 +101,9 @@ def test_public_at_from_env():
     settings = Settings.from_env(env)
     assert settings.public_at["dr4"] == GO_LIVE
     assert settings.public_at["dr4"].astimezone(timezone.utc).hour == 11
-    assert Settings.from_env({"BHUMI_RELEASES": "dr3,dr4"}).public_at == {}
+    # Unset → the built-in DR4 go-live time; empty → public now
+    assert Settings.from_env({}).public_at == {"dr4": GO_LIVE}
+    assert Settings.from_env({"BHUMI_DR4_PUBLIC_AT": ""}).public_at == {}
 
 
 @pytest.mark.parametrize(

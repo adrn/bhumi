@@ -1,12 +1,14 @@
 """Server settings, read from environment variables.
 
 Environment variables:
-    BHUMI_RELEASES         Comma-separated list of enabled releases (default: "dr3").
+    BHUMI_RELEASES         Comma-separated list of enabled releases
+                           (default: DEFAULT_RELEASES, "dr3,dr4").
     BHUMI_DEFAULT_RELEASE  Release that "/" redirects to (default: latest public release).
     BHUMI_DR4_PUBLIC_AT    Embargo: DR4 is hidden (every /dr4 URL is 404, and DR3
                            pages show no DR4 links) until this time, then served
                            with no restart. ISO 8601 with a UTC offset, e.g.
-                           "2026-12-02T06:00:00-05:00". Unset → public now.
+                           "2026-12-02T06:00:00-05:00". Unset → DEFAULT_PUBLIC_AT
+                           (DR4: 6 AM US Eastern, 2 Dec 2026); empty → public now.
     BHUMI_DR3_ROOT         Gaia DR3 HDF5 root (default: /mnt/ceph/users/gaia/dr3/hdf5).
     BHUMI_DR4_ROOT         Gaia DR4 parquet root (default: /mnt/ceph/users/gaia/dr4).
     BHUMI_ANDRAE_CATALOG   Andrae+2023 catalog (sorted HDF5).
@@ -27,6 +29,10 @@ from datetime import datetime
 from pathlib import Path
 
 KNOWN_RELEASES = ("dr3", "dr4")
+
+# Defaults used when the matching environment variable is unset
+DEFAULT_RELEASES = ("dr3", "dr4")
+DEFAULT_PUBLIC_AT = {"dr4": "2026-12-02T06:00:00-05:00"}  # 6 AM US Eastern
 
 _DEFAULT_DR3_ROOT = "/mnt/ceph/users/gaia/dr3/hdf5"
 _DEFAULT_DR4_ROOT = "/mnt/ceph/users/gaia/dr4"
@@ -77,7 +83,7 @@ class Settings:
         env = os.environ if env is None else env
         releases = tuple(
             r.strip().lower()
-            for r in env.get("BHUMI_RELEASES", "dr3").split(",")
+            for r in env.get("BHUMI_RELEASES", ",".join(DEFAULT_RELEASES)).split(",")
             if r.strip()
         )
         default = env.get("BHUMI_DEFAULT_RELEASE", "").strip().lower()
@@ -89,11 +95,11 @@ class Settings:
         )
         public_at = {}
         for name in KNOWN_RELEASES:
-            value = env.get(f"BHUMI_{name.upper()}_PUBLIC_AT", "").strip()
+            var = f"BHUMI_{name.upper()}_PUBLIC_AT"
+            # Unset → default embargo; set but empty → public now
+            value = env.get(var, DEFAULT_PUBLIC_AT.get(name, "")).strip()
             if value:
-                public_at[name] = parse_public_at(
-                    f"BHUMI_{name.upper()}_PUBLIC_AT", value
-                )
+                public_at[name] = parse_public_at(var, value)
         return cls(
             releases=releases,
             public_at=public_at,

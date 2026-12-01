@@ -168,9 +168,10 @@ Commands:
 Environment variables:
   BHUMI_HOST             Host to bind to (default: 0.0.0.0)
   BHUMI_PORT             Port to listen on (default: 8000)
-  BHUMI_RELEASES         Enabled data releases, e.g. "dr3,dr4" (default: dr3)
+  BHUMI_RELEASES         Enabled data releases (default: dr3,dr4)
   BHUMI_DEFAULT_RELEASE  Release that "/" redirects to (default: latest public)
-  BHUMI_DR4_PUBLIC_AT    Hide DR4 until this time (ISO 8601 with UTC offset)
+  BHUMI_DR4_PUBLIC_AT    Hide DR4 until this time (ISO 8601 with UTC offset;
+                         default 2026-12-02T06:00:00-05:00; empty = public now)
   (data-path variables are listed in the README)
 
 Examples:
@@ -178,7 +179,7 @@ Examples:
   $0 status
   $0 logs -f
   BHUMI_PORT=9000 $0 start
-  BHUMI_RELEASES=dr3,dr4 $0 restart
+  BHUMI_RELEASES=dr3 $0 restart
 EOF
         exit 1
         ;;

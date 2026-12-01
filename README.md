@@ -52,29 +52,31 @@ Settings are read from environment variables:
 
 | Variable                | Meaning                                    | Default                              |
 | ----------------------- | ------------------------------------------ | ------------------------------------ |
-| `BHUMI_RELEASES`        | Comma-separated enabled releases           | `dr3`                                |
+| `BHUMI_RELEASES`        | Comma-separated enabled releases           | `dr3,dr4`                            |
 | `BHUMI_DEFAULT_RELEASE` | Release that `/` redirects to              | latest public release                |
-| `BHUMI_DR4_PUBLIC_AT`   | Embargo: hide DR4 until this time (ISO 8601 with UTC offset) | unset (public now)   |
+| `BHUMI_DR4_PUBLIC_AT`   | Embargo: hide DR4 until this time (ISO 8601 with UTC offset); empty = public now | `2026-12-02T06:00:00-05:00` |
 | `BHUMI_DR3_ROOT`        | DR3 HDF5 root (alias `BHUMI_GAIA_DATA_ROOT`) | `/mnt/ceph/users/gaia/dr3/hdf5`    |
 | `BHUMI_DR4_ROOT`        | DR4 parquet root                           | `/mnt/ceph/users/gaia/dr4`           |
 | `BHUMI_ANDRAE_CATALOG`  | Andrae+2023 catalog (HDF5, sorted by id)   | see `src/bhumi/config.py`            |
 | `BHUMI_ZHANG_CATALOG`   | Zhang+2023 catalog (HDF5, sorted by id)    | see `src/bhumi/config.py`            |
 | `BHUMI_DR4_ACTIONS_CATALOG` | DR4 orbital-actions catalog (combined HDF5); empty = off | the VAC on the DR4 mirror |
 
-For example, to serve both releases with `/` pointing to DR4:
+With no variables set, both releases are served and `/` points to DR4 (once
+it is public). For example, to serve DR3 only:
 
 ```sh
-export BHUMI_RELEASES=dr3,dr4
+export BHUMI_RELEASES=dr3
 ```
 
 ### Scheduled release (embargo)
 
-To deploy ahead of a data release and have it go public by itself, set the
-release time with an explicit UTC offset:
+DR4 is hidden until 6 AM US Eastern on 2 December 2026 by default
+(`DEFAULT_PUBLIC_AT` in `src/bhumi/config.py`). To use another time, set it
+with an explicit UTC offset; set it empty to make DR4 public now:
 
 ```sh
-export BHUMI_RELEASES=dr3,dr4
 export BHUMI_DR4_PUBLIC_AT=2026-12-02T06:00:00-05:00   # 6 AM US Eastern
+export BHUMI_DR4_PUBLIC_AT=                            # public now
 ```
 
 Until then every URL under `/dr4` and `/static/dr4` returns 404, `/`
@@ -90,7 +92,7 @@ at startup. Check the server clock (`date -u`) after deploying.
 ### Quick start (foreground)
 
 ```sh
-BHUMI_RELEASES=dr3,dr4 uv run uvicorn bhumi.app:app --reload --host 0.0.0.0 --port 8000
+uv run uvicorn bhumi.app:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Then open `http://localhost:8000` in your browser (through an SSH tunnel if
