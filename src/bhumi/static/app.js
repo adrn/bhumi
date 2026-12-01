@@ -832,6 +832,27 @@ function makeDensityHeatmap(density) {
   };
 }
 
+/** "value unit (lo … hi)" with the 68% range, when there is one. */
+function withRange(value, range, unit = "") {
+  if (value === null || value === undefined) return "\u2014";
+  const main = `${value}${unit}`;
+  if (!range || range[0] === null || range[1] === null) return main;
+  return `${main} <span class="note">(${range[0]} \u2026 ${range[1]})</span>`;
+}
+
+/** Monte Carlo draws of the star's position on a velocity diagram. */
+function sampleCloud(x, y) {
+  return {
+    x,
+    y,
+    mode: "markers",
+    type: "scatter",
+    marker: { color: PLOTLY_HIGHLIGHT, size: 3, opacity: 0.3 },
+    hoverinfo: "skip",
+    showlegend: false,
+  };
+}
+
 async function loadKinematics() {
   if (!HAS_6D) return;
 
@@ -853,21 +874,30 @@ async function loadKinematics() {
   loadingEl.style.display = "none";
   contentEl.style.display = "block";
 
-  // Velocity tables
-  const c = gc.cartesian;
+  // Velocity tables: value plus the 68% range from the Monte Carlo draws
+  const unc = gc.uncertainty || {};
+  const row = (group, key, label, unit) => [
+    label,
+    withRange(gc[group][key], (unc[group] || {})[key], unit),
+  ];
   document.getElementById("vel-cartesian").innerHTML = buildTableHTML([
-    ["(x, y, z)", `(${c.x_kpc}, ${c.y_kpc}, ${c.z_kpc}) kpc`],
-    ["(v<sub>x</sub>, v<sub>y</sub>, v<sub>z</sub>)", `(${c.v_x_km_s}, ${c.v_y_km_s}, ${c.v_z_km_s}) km/s`],
+    row("cartesian", "x_kpc", "x", " kpc"),
+    row("cartesian", "y_kpc", "y", " kpc"),
+    row("cartesian", "z_kpc", "z", " kpc"),
+    row("cartesian", "v_x_km_s", "v<sub>x</sub>", " km/s"),
+    row("cartesian", "v_y_km_s", "v<sub>y</sub>", " km/s"),
+    row("cartesian", "v_z_km_s", "v<sub>z</sub>", " km/s"),
   ]);
 
   document.getElementById("vel-cylindrical").innerHTML = buildTableHTML([
-    ["R", `${gc.cylindrical.R_kpc} kpc`],
-    ["\u03C6", `${gc.cylindrical.phi_deg}\u00B0`],
-    ["z", `${gc.cylindrical.z_kpc} kpc`],
-    ["v<sub>R</sub>", `${gc.cylindrical.v_R_km_s} km/s`],
-    ["v<sub>\u03C6</sub>", `${gc.cylindrical.v_phi_km_s} km/s`],
-    ["v<sub>z</sub>", `${gc.cylindrical.v_z_km_s} km/s`],
+    row("cylindrical", "R_kpc", "R", " kpc"),
+    row("cylindrical", "phi_deg", "\u03C6", "\u00B0"),
+    row("cylindrical", "z_kpc", "z", " kpc"),
+    row("cylindrical", "v_R_km_s", "v<sub>R</sub>", " km/s"),
+    row("cylindrical", "v_phi_km_s", "v<sub>\u03C6</sub>", " km/s"),
+    row("cylindrical", "v_z_km_s", "v<sub>z</sub>", " km/s"),
   ]);
+  const samples = gc.samples || null;
 
   // Toomre diagram: -v_phi vs sqrt(v_R^2 + v_z^2)
   const vR = gc.cylindrical.v_R_km_s;
@@ -910,7 +940,9 @@ async function loadKinematics() {
   const toomreTraces = [];
   const toomreHeatmap = makeDensityHeatmap(toomreDen);
   if (toomreHeatmap) toomreTraces.push(toomreHeatmap);
-  toomreTraces.push(...refCircles, toomreStar);
+  toomreTraces.push(...refCircles);
+  if (samples) toomreTraces.push(sampleCloud(samples.neg_v_phi_km_s, samples.v_perp_km_s));
+  toomreTraces.push(toomreStar);
 
   Plotly.newPlot(
     "toomre-plot",
@@ -961,6 +993,7 @@ async function loadKinematics() {
   const sausageTraces = [];
   const sausageHeatmap = makeDensityHeatmap(sausageDen);
   if (sausageHeatmap) sausageTraces.push(sausageHeatmap);
+  if (samples) sausageTraces.push(sampleCloud(samples.v_r_km_s, samples.neg_v_phi_km_s));
   sausageTraces.push(sausageStar);
 
   Plotly.newPlot(
@@ -1118,17 +1151,8 @@ async function loadOrbit() {
   // Orbital parameters: from the DR4 actions catalog when it has the star
   // (op.source === "catalog"), else from the integrated orbit
   const op = data.orbit.params;
-  const rows = [
-    ["Pericenter", `${op.pericenter_kpc} kpc`],
-    ["Apocenter", `${op.apocenter_kpc} kpc`],
-    ["Eccentricity", `${op.eccentricity}`],
-    ["z<sub>max</sub>", `${op.zmax_kpc} kpc`],
-  ];
-  if (op.rguide_kpc !== undefined && op.rguide_kpc !== null) {
-    rows.push(["Guiding radius R<sub>g</sub>", `${op.rguide_kpc} kpc`]);
-  }
-  rows.push(...actionRows(data.actions));
-  document.getElementById("orbit-params").innerHTML = buildTableHTML(rows);
+  renderOrbitParams(op, data.actions, null);
+  renderBindingWarning(data.orbit.binding, op.source);
 
   const note = document.getElementById("orbit-params-note");
   if (note) {
@@ -1137,9 +1161,103 @@ async function loadOrbit() {
         ? "Orbital parameters and actions from the DR4 actions catalog (Stäckel fudge, gala)."
         : "Orbital parameters from the integrated orbit above.";
   }
+  initOrbitUncertainty(op, data.actions);
   if (data.actions && data.actions.diamond) {
     renderActionDiamond(data.actions.diamond);
   }
+}
+
+/**
+ * Orbital-parameter table. `spread` (percentiles [p16, p50, p84] per key, from
+ * /orbit_uncertainty) adds +(p84-p50) / -(p50-p16) to the displayed value,
+ * which may come from the catalog rather than Bhumi's integration.
+ */
+function renderOrbitParams(op, actions, spread) {
+  const fmt = (key, unit = "") => {
+    const value = op[key];
+    if (value === null || value === undefined) return "\u2014";
+    const p = spread && spread[key];
+    if (!p || p.some((v) => v === null)) return `${value}${unit}`;
+    const digits = key === "eccentricity" ? 4 : 3;
+    const up = (p[2] - p[1]).toFixed(digits);
+    const down = (p[1] - p[0]).toFixed(digits);
+    return `${value} <span class="pm"><sup>+${up}</sup><sub>\u2212${down}</sub></span>${unit}`;
+  };
+  const rows = [
+    ["Pericenter", fmt("pericenter_kpc", " kpc")],
+    ["Apocenter", fmt("apocenter_kpc", " kpc")],
+    ["Eccentricity", fmt("eccentricity")],
+    ["z<sub>max</sub>", fmt("zmax_kpc", " kpc")],
+  ];
+  if (op.rguide_kpc !== undefined && op.rguide_kpc !== null) {
+    rows.push(["Guiding radius R<sub>g</sub>", `${op.rguide_kpc} kpc`]);
+  }
+  rows.push(...actionRows(actions));
+  document.getElementById("orbit-params").innerHTML = buildTableHTML(rows);
+}
+
+/** Warning above the orbit table when the orbit is unbound or barely bound. */
+function renderBindingWarning(binding, source) {
+  const box = document.getElementById("orbit-binding-warning");
+  if (!box || !binding || binding.status === "bound") return;
+  const speeds =
+    `its total Galactocentric speed (${binding.v_tot_km_s} km/s) ` +
+    `${binding.status === "unbound" ? "exceeds" : "is close to"} the local ` +
+    `escape speed (${binding.v_esc_km_s} km/s) in MilkyWayPotential v2`;
+  let text;
+  if (binding.status === "unbound") {
+    text = `<strong>Unbound orbit:</strong> ${speeds}, so the star would leave the Galaxy. ` +
+      "Pericenter, apocenter and eccentricity are not defined.";
+  } else {
+    text = `<strong>Barely bound orbit:</strong> ${speeds}. The integrated orbit does ` +
+      "not turn around within 8 Gyr, so its pericenter, apocenter and eccentricity are not defined" +
+      (source === "catalog" ? "; treat the catalog values below with caution." : ".");
+  }
+  text += " A speed this large can also come from a spurious radial velocity or parallax.";
+  box.innerHTML = text;
+  box.style.display = "";
+}
+
+/** "Estimate uncertainties" button: Monte Carlo orbits, on request only. */
+function initOrbitUncertainty(op, actions) {
+  const btn = document.getElementById("orbit-uncertainty-btn");
+  const note = document.getElementById("orbit-uncertainty-note");
+  if (!btn || btn.dataset.bound) return;
+  btn.dataset.bound = "1";
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.textContent = "Integrating orbits\u2026";
+    const res = await apiFetch(`${API_BASE}/orbit_uncertainty/${SOURCE_ID}`);
+    if (!res) {
+      btn.disabled = false;
+      btn.textContent = "Estimate uncertainties";
+      note.textContent = "Uncertainty estimate failed.";
+      note.style.display = "";
+      return;
+    }
+    btn.style.display = "none";
+    const hasRanges = Object.values(res.params).some((v) => v);
+    renderOrbitParams(op, actions, res.params);
+    const pct = (f) => `${Math.round(f * 100)}%`;
+    const parts = [
+      hasRanges
+        ? `Uncertainties: 16th\u201384th percentile spread over ${res.n_samples} orbits ` +
+          "integrated from Monte Carlo draws of the Gaia parallax, proper motions (with " +
+          "their correlations) and radial velocity."
+        : `Over ${res.n_samples} orbits drawn from the Gaia uncertainties, too few have ` +
+          "well-defined orbital parameters to give ranges.",
+    ];
+    if (res.unbound_fraction > 0) parts.push(`${pct(res.unbound_fraction)} of the draws are unbound.`);
+    if (res.no_turnaround_fraction > 0) {
+      parts.push(`${pct(res.no_turnaround_fraction)} do not turn around within 8 Gyr.`);
+    }
+    if (hasRanges && op.source === "catalog") {
+      parts.push("The catalog gives no uncertainties; the spread comes from Bhumi's own orbit integrations.");
+    }
+    parts.push("Uncertainties in the potential and the solar position and velocity are not included.");
+    note.textContent = parts.join(" ");
+    note.style.display = "";
+  });
 }
 
 /** Action diamond: J_phi/J_tot (prograde > 0) vs (J_z - J_R)/J_tot. */

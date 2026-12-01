@@ -31,7 +31,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from bhumi import ACKNOWLEDGEMENT, GAIA_LINKS
+from bhumi import ACKNOWLEDGEMENT, GAIA_LINKS, science
 from bhumi.config import KNOWN_RELEASES, Settings
 from bhumi.releases import build_releases
 from bhumi.releases.base import Release
@@ -131,6 +131,7 @@ def create_app(
     templates.env.globals["acknowledgement"] = ACKNOWLEDGEMENT
     templates.env.globals["gaia_links"] = GAIA_LINKS
     templates.env.globals["simbad_web"] = SIMBAD_WEB
+    templates.env.globals["n_kinematics_samples"] = science.N_KINEMATICS_SAMPLES
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
     @app.middleware("http")

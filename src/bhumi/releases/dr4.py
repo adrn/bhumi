@@ -107,6 +107,9 @@ SOURCE_COLUMNS = [
     "pmdec_error",
     "radial_velocity",
     "radial_velocity_error",
+    "parallax_pmra_corr",
+    "parallax_pmdec_corr",
+    "pmra_pmdec_corr",
     "phot_g_mean_mag",
     "phot_bp_mean_mag",
     "phot_rp_mean_mag",
@@ -612,16 +615,19 @@ class DR4Release(Release):
         if derived["has_6d"]:
             galcen = science.compute_galactocentric(derived)
             items["derived/galactocentric"] = ExportItem(
-                galcen,
+                {k: v for k, v in galcen.items() if k != "samples"},
                 attrs={
                     "galcen_distance_kpc": science.GALCEN_DISTANCE_KPC,
                     "galcen_v_sun_km_s": list(science.GALCEN_V_SUN_KMS),
+                    "uncertainty": "16th and 84th percentiles of "
+                    f"{science.N_KINEMATICS_SAMPLES} Monte Carlo draws from the "
+                    "Gaia parallax, proper motion (with correlations) and RV errors",
                 },
             )
             orbit = science.compute_orbit(derived)
             if orbit:
                 items["derived/orbit"] = ExportItem(
-                    orbit["params"],
+                    {**orbit["params"], "binding": orbit["binding"]},
                     attrs={
                         "potential": 'gala MilkyWayPotential(version="v2")',
                         "integration": "8 Gyr backward, dt = -0.5 Myr",

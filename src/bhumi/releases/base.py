@@ -8,6 +8,8 @@ Normalized source record (``get_source``) — keys, None when unavailable:
     parallax, parallax_error, parallax_over_error  (mas)
     pmra, pmra_error, pmdec, pmdec_error           (mas/yr)
     radial_velocity, radial_velocity_error         (km/s)
+    parallax_pmra_corr, parallax_pmdec_corr, pmra_pmdec_corr
+                                                   (optional; 0 if absent)
     phot_g_mean_mag, phot_bp_mean_mag, phot_rp_mean_mag
     ruwe
     has_rvs, has_xp_continuous                     (bool availability hints)

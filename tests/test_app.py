@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from bhumi import simbad
+from bhumi import science
 from bhumi.app import create_app
 from bhumi.config import Settings
 from bhumi.releases import build_releases
@@ -151,8 +152,18 @@ def test_orbit_endpoints(client, dr3_ids):
         "pericenter_kpc", "apocenter_kpc", "eccentricity", "zmax_kpc", "source"
     }  # fmt: skip
     assert orbit["orbit"]["params"]["source"] == "integrated"  # no DR3 catalog
-    assert client.get(f"/dr3/api/kinematics/{sid}").status_code == 200
+    assert orbit["orbit"]["binding"]["status"] == "bound"
+    kin = client.get(f"/dr3/api/kinematics/{sid}").json()
+    lo, hi = kin["uncertainty"]["cylindrical"]["v_phi_km_s"]
+    assert lo <= kin["cylindrical"]["v_phi_km_s"] <= hi
+    assert len(kin["samples"]["v_r_km_s"]) == science.N_PLOT_SAMPLES
     assert client.get(f"/dr3/api/orbit/{dr3_ids[3]}").status_code == 404  # no RV
+
+    unc = client.get(f"/dr3/api/orbit_uncertainty/{sid}").json()
+    assert unc["n_samples"] > 0 and unc["unbound_fraction"] == 0
+    for key, (p16, p50, p84) in unc["params"].items():
+        assert p16 <= p50 <= p84, key
+    assert client.get(f"/dr3/api/orbit_uncertainty/{dr3_ids[3]}").status_code == 404
 
 
 def test_timeseries_capability_gating(client, dr3_ids):

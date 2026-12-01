@@ -7,6 +7,7 @@ I/O and computation in its thread pool instead of on the event loop.
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -180,7 +181,7 @@ def make_release_router(
             crossmatch = None  # counterpart release is embargoed
 
         # Orbit computed server-side for the narrative description
-        galcen = orbit_params = None
+        galcen = orbit_params = binding_status = None
         if enriched.get("has_6d"):
             try:
                 galcen = science.compute_galactocentric(enriched)
@@ -192,10 +193,13 @@ def make_release_router(
                         else None
                     )
                     orbit_params = apply_catalog_orbit(orbit_result["params"], actions)
+                    binding_status = orbit_result["binding"]["status"]
             except Exception:
                 logger.exception("Server-side orbit failed for %d", sid)
 
-        narrative = science.generate_narrative(vac.get("zhang"), galcen, orbit_params)
+        narrative = science.generate_narrative(
+            vac.get("zhang"), galcen, orbit_params, binding_status
+        )
 
         return templates.TemplateResponse(
             request,
@@ -357,6 +361,20 @@ def make_release_router(
         )
         orbit = {**orbit, "params": apply_catalog_orbit(orbit["params"], actions)}
         return {"galactocentric": galcen, "orbit": orbit, "actions": actions}
+
+    @router.get("/api/orbit_uncertainty/{source_id}")
+    def api_orbit_uncertainty(source_id: int) -> dict:
+        """Orbital-parameter percentiles from Monte Carlo orbits (~2-3 s);
+        requested by a button on the page, never at page render."""
+        return _orbit_uncertainty(source_id)
+
+    @functools.lru_cache(maxsize=64)  # per router, i.e. per release
+    def _orbit_uncertainty(source_id: int) -> dict:
+        enriched = science.compute_derived_quantities(_get_source_or_404(source_id))
+        result = science.compute_orbit_uncertainty(enriched)
+        if result is None:
+            raise HTTPException(status_code=404, detail="No 6D phase-space info")
+        return result
 
     @router.get("/api/notebook/{source_id}")
     def api_notebook(source_id: int) -> Response:

@@ -7,6 +7,7 @@ parameters from Gaia DR3 source data using astropy and gala.
 from __future__ import annotations
 
 import logging
+import warnings
 from typing import Any
 
 import astropy.coordinates as coord
@@ -217,7 +218,7 @@ def compute_galactocentric(source: dict[str, Any]) -> dict[str, Any] | None:
     r_sph = float(np.sqrt(x**2 + y**2 + z**2))
     v_r_sph = float((x * v_x + y * v_y + z * v_z) / r_sph) if r_sph > 0 else 0.0
 
-    return {
+    result = {
         "cartesian": {
             "x_kpc": round(float(x), 4),
             "y_kpc": round(float(y), 4),
@@ -238,6 +239,160 @@ def compute_galactocentric(source: dict[str, Any]) -> dict[str, Any] | None:
             "r_kpc": round(float(r_sph), 4),
             "v_r_km_s": round(float(v_r_sph), 2),
         },
+    }
+    result.update(_galactocentric_uncertainty(source))
+    return result
+
+
+# Monte Carlo uncertainty propagation: draws of the Gaia measurements
+N_KINEMATICS_SAMPLES = 1000  # cheap (coordinate transforms only)
+N_PLOT_SAMPLES = 200  # points shown as a cloud on the velocity diagrams
+N_ORBIT_SAMPLES = 100  # orbits integrated on request (~2-3 s)
+
+# Rounding (decimals) of each Galactocentric quantity, by output group/key
+_GALCEN_DECIMALS = {"kpc": 4, "km_s": 2, "deg": 2}
+
+
+def _decimals(key: str) -> int:
+    return next(d for suffix, d in _GALCEN_DECIMALS.items() if key.endswith(suffix))
+
+
+def _finite_round(value: Any, decimals: int) -> float | None:
+    """Round to a JSON-safe float: NaN/inf (e.g. undefined orbit params) → None."""
+    value = float(value)
+    return round(value, decimals) if np.isfinite(value) else None
+
+
+def sample_measurements(
+    source: dict[str, Any], n: int, seed: int | None = None
+) -> dict[str, np.ndarray]:
+    """Draws of (parallax, pmra, pmdec, radial_velocity) from the Gaia errors.
+
+    Parallax and proper motions are drawn jointly using the catalog
+    correlations (``parallax_pmra_corr``, ``parallax_pmdec_corr``,
+    ``pmra_pmdec_corr``; 0 when absent), the RV independently. Draws with a
+    non-positive parallax are dropped. Seeded by ``source_id`` by default so
+    repeated requests give the same numbers.
+    """
+    if seed is None:
+        seed = int(source.get("source_id") or 0) % 2**32
+    rng = np.random.default_rng(seed)
+
+    names = ("parallax", "pmra", "pmdec")
+    mean = np.array([source[k] for k in names], dtype=float)
+    err = np.array([source.get(f"{k}_error") or 0.0 for k in names], dtype=float)
+    corr = np.eye(3)
+    for (i, a), (j, b) in (((0, "parallax"), (1, "pmra")),
+                           ((0, "parallax"), (2, "pmdec")),
+                           ((1, "pmra"), (2, "pmdec"))):  # fmt: skip
+        rho = source.get(f"{a}_{b}_corr")
+        if rho is not None and np.isfinite(rho):
+            corr[i, j] = corr[j, i] = rho
+    cov = corr * np.outer(err, err)
+    astrometry = rng.multivariate_normal(mean, cov, size=n, method="eigh")
+
+    rv_err = source.get("radial_velocity_error") or 0.0
+    rv = rng.normal(source["radial_velocity"], rv_err, size=n)
+
+    keep = astrometry[:, 0] > 0
+    return {
+        "parallax": astrometry[keep, 0],
+        "pmra": astrometry[keep, 1],
+        "pmdec": astrometry[keep, 2],
+        "radial_velocity": rv[keep],
+    }
+
+
+def _sample_phase_space(
+    source: dict[str, Any], n: int
+) -> tuple[coord.SkyCoord, gd.PhaseSpacePosition]:
+    """Galactocentric coordinates + phase-space positions for n draws."""
+    d = sample_measurements(source, n)
+    m = len(d["parallax"])
+    sc = coord.SkyCoord(
+        ra=np.full(m, source["ra"]) * u.deg,
+        dec=np.full(m, source["dec"]) * u.deg,
+        distance=(1.0 / d["parallax"]) * u.kpc,
+        pm_ra_cosdec=d["pmra"] * u.mas / u.yr,
+        pm_dec=d["pmdec"] * u.mas / u.yr,
+        radial_velocity=d["radial_velocity"] * u.km / u.s,
+    )
+    galcen = sc.transform_to(GALCEN_FRAME)
+    return galcen, gd.PhaseSpacePosition(galcen.data)
+
+
+def _galactocentric_columns(
+    galcen: coord.SkyCoord, w: gd.PhaseSpacePosition
+) -> dict[str, dict[str, np.ndarray]]:
+    """Arrays of every quantity compute_galactocentric reports, by group."""
+    kpc, kms = u.kpc, u.km / u.s
+    xyz = np.array(
+        [galcen.x.to_value(kpc), galcen.y.to_value(kpc), galcen.z.to_value(kpc)]
+    )
+    vxyz = np.array(
+        [galcen.v_x.to_value(kms), galcen.v_y.to_value(kms), galcen.v_z.to_value(kms)]
+    )
+    cyl = w.cylindrical
+    r = np.sqrt(np.sum(xyz**2, axis=0))
+    return {
+        "cartesian": {
+            "x_kpc": xyz[0], "y_kpc": xyz[1], "z_kpc": xyz[2],
+            "v_x_km_s": vxyz[0], "v_y_km_s": vxyz[1], "v_z_km_s": vxyz[2],
+        },
+        "cylindrical": {
+            "R_kpc": cyl.rho.to_value(kpc),
+            "phi_deg": cyl.phi.to_value(u.deg),
+            "z_kpc": cyl.z.to_value(kpc),
+            "v_R_km_s": cyl.v_rho.to_value(kms),
+            "v_phi_km_s": (cyl.rho * cyl.pm_phi).to_value(
+                kms, equivalencies=u.dimensionless_angles()
+            ),
+            "v_z_km_s": cyl.v_z.to_value(kms),
+        },
+        "spherical": {
+            "r_kpc": r,
+            "v_r_km_s": np.sum(xyz * vxyz, axis=0) / r,
+        },
+    }  # fmt: skip
+
+
+def _galactocentric_uncertainty(source: dict[str, Any]) -> dict[str, Any]:
+    """68% ranges (16th, 84th percentiles) of the Galactocentric quantities,
+    plus a subset of draws for the velocity-diagram clouds."""
+    galcen, w = _sample_phase_space(source, N_KINEMATICS_SAMPLES)
+    cols = _galactocentric_columns(galcen, w)
+    uncertainty = {
+        group: {
+            key: [
+                _finite_round(v, _decimals(key)) for v in np.percentile(arr, [16, 84])
+            ]
+            for key, arr in values.items()
+        }
+        for group, values in cols.items()
+    }
+    # phi wraps at ±180°; a range is meaningless if the draws straddle it
+    phi = cols["cylindrical"]["phi_deg"]
+    if np.ptp(phi) > 180:
+        uncertainty["cylindrical"]["phi_deg"] = None
+
+    k = min(N_PLOT_SAMPLES, len(phi))
+    cyl, sph = cols["cylindrical"], cols["spherical"]
+    samples = {
+        "neg_v_phi_km_s": np.round(-cyl["v_phi_km_s"][:k], 1).tolist(),
+        "v_perp_km_s": np.round(np.hypot(cyl["v_R_km_s"][:k], cyl["v_z_km_s"][:k]), 1).tolist(),
+        "v_r_km_s": np.round(sph["v_r_km_s"][:k], 1).tolist(),
+    }  # fmt: skip
+    return {"uncertainty": uncertainty, "samples": samples}
+
+
+def binding(w: gd.PhaseSpacePosition) -> dict[str, np.ndarray]:
+    """Energy, speed and local escape speed in MW_POTENTIAL (km/s units)."""
+    phi = MW_POTENTIAL.energy(w.xyz).to_value(u.km**2 / u.s**2)
+    v2 = np.sum(w.v_xyz.to_value(u.km / u.s) ** 2, axis=0)
+    return {
+        "energy": phi + 0.5 * v2,
+        "v_tot": np.sqrt(v2),
+        "v_esc": np.sqrt(np.clip(-2 * phi, 0, None)),
     }
 
 
@@ -278,23 +433,117 @@ def compute_orbit(source: dict[str, Any]) -> dict[str, Any] | None:
         "R": R[::step].tolist(),
     }
 
-    # Orbital parameters
-    pericenter = orbit.pericenter().to(u.kpc).value
-    apocenter = orbit.apocenter().to(u.kpc).value
-    eccentricity = orbit.eccentricity()
-    zmax = orbit.zmax().to(u.kpc).value
+    # Orbital parameters (NaN when the orbit has no peri-/apocenter in the
+    # integration; gala's empty-extrema warnings are expected then)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        pericenter = orbit.pericenter().to(u.kpc).value
+        apocenter = orbit.apocenter().to(u.kpc).value
+        eccentricity = orbit.eccentricity()
+        zmax = orbit.zmax().to(u.kpc).value
 
     params = {
-        "pericenter_kpc": round(float(pericenter), 3),
-        "apocenter_kpc": round(float(apocenter), 3),
-        "eccentricity": round(float(eccentricity), 4),
-        "zmax_kpc": round(float(zmax), 3),
+        "pericenter_kpc": _finite_round(pericenter, 3),
+        "apocenter_kpc": _finite_round(apocenter, 3),
+        "eccentricity": _finite_round(eccentricity, 4),
+        "zmax_kpc": _finite_round(zmax, 3),
     }
+
+    # Bound? E >= 0: unbound. E < 0 but no full radial oscillation within the
+    # integration (gala returns NaN peri/apocenter): marginal, params undefined
+    b = {k: float(np.ravel(v)[0]) for k, v in binding(w0).items()}
+    if b["energy"] >= 0:
+        status = "unbound"  # apocenter/eccentricity meaningless: report none
+        params = dict.fromkeys(params)
+    elif params["pericenter_kpc"] is None or params["apocenter_kpc"] is None:
+        status = "marginal"
+    else:
+        status = "bound"
 
     return {
         "projections": projections,
         "params": params,
+        "binding": {
+            "status": status,
+            "energy_km2_s2": round(b["energy"], 1),
+            "v_tot_km_s": round(b["v_tot"], 1),
+            "v_esc_km_s": round(b["v_esc"], 1),
+        },
     }
+
+
+ORBIT_PARAM_KEYS = ("pericenter_kpc", "apocenter_kpc", "eccentricity", "zmax_kpc")
+
+
+def compute_orbit_uncertainty(
+    source: dict[str, Any], n: int = N_ORBIT_SAMPLES
+) -> dict[str, Any] | None:
+    """Percentiles (16, 50, 84) of the orbital parameters over n orbits drawn
+    from the Gaia uncertainties (see sample_measurements).
+
+    Same potential and integration as compute_orbit; peri/apocenter and z_max
+    use gala's ``approximate=True`` (mean of the local extrema on the time
+    grid, no interpolation), which is much faster. ``unbound_fraction``: draws
+    with E >= 0. ``no_turnaround_fraction``: bound draws with no peri- or
+    apocenter within the integration (parameters undefined, as for the
+    "marginal" status). Percentiles use the draws with defined parameters,
+    and are None when those are fewer than half of all draws.
+    """
+    if not source.get("has_6d", False):
+        return None
+
+    _, w0 = _sample_phase_space(source, n)
+    n_drawn = w0.shape[0]
+    bound = binding(w0)["energy"] < 0
+    result: dict[str, Any] = {
+        "n_samples": int(n_drawn),
+        "unbound_fraction": round(float(1 - bound.mean()), 3) if n_drawn else None,
+        "no_turnaround_fraction": None,
+        "percentiles": [16, 50, 84],
+        "params": {k: None for k in ORBIT_PARAM_KEYS},
+    }
+    if not bound.any():
+        return result
+
+    orbit = MW_POTENTIAL.integrate_orbit(w0[bound], dt=ORBIT_DT, n_steps=ORBIT_N_STEPS)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        peri = np.atleast_1d(orbit.pericenter(approximate=True).to_value(u.kpc))
+        apo = np.atleast_1d(orbit.apocenter(approximate=True).to_value(u.kpc))
+        zmax = np.atleast_1d(orbit.zmax(approximate=True).to_value(u.kpc))
+    defined = np.isfinite(peri) & np.isfinite(apo)
+    result["no_turnaround_fraction"] = round(float((~defined).sum() / n_drawn), 3)
+    if defined.sum() < max(2, n_drawn / 2):
+        return result
+
+    peri, apo, zmax = peri[defined], apo[defined], zmax[defined]
+    values = {
+        "pericenter_kpc": (peri, 3),
+        "apocenter_kpc": (apo, 3),
+        "eccentricity": ((apo - peri) / (apo + peri), 4),
+        # NaN only for orbits without a z extremum (e.g. exactly planar)
+        "zmax_kpc": (np.where(np.isfinite(zmax), zmax, 0.0), 3),
+    }
+    result["params"] = {
+        k: [_finite_round(p, d) for p in np.percentile(v, [16, 50, 84])]
+        for k, (v, d) in values.items()
+    }
+    return result
+
+    orbit = MW_POTENTIAL.integrate_orbit(w0[bound], dt=ORBIT_DT, n_steps=ORBIT_N_STEPS)
+    peri = orbit.pericenter(approximate=True).to_value(u.kpc)
+    apo = orbit.apocenter(approximate=True).to_value(u.kpc)
+    values = {
+        "pericenter_kpc": (peri, 3),
+        "apocenter_kpc": (apo, 3),
+        "eccentricity": ((apo - peri) / (apo + peri), 4),
+        "zmax_kpc": (orbit.zmax(approximate=True).to_value(u.kpc), 3),
+    }
+    result["params"] = {
+        k: [_finite_round(p, d) for p in np.percentile(v, [16, 50, 84])]
+        for k, (v, d) in values.items()
+    }
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -391,6 +640,7 @@ def generate_narrative(
     zhang: dict[str, Any] | None,
     galcen: dict[str, Any] | None,
     orbit_params: dict[str, Any] | None,
+    binding_status: str | None = None,
 ) -> str | None:
     """Generate a one-sentence narrative description of the star.
 
@@ -398,6 +648,8 @@ def generate_narrative(
         zhang: Zhang, Green & Rix 2023 catalog parameters (or None).
         galcen: Galactocentric velocity dict from compute_galactocentric.
         orbit_params: Orbital parameters dict from compute_orbit.
+        binding_status: compute_orbit's ``binding["status"]``; "unbound" or
+            "marginal" replace the orbit classification.
 
     Returns:
         A narrative string, or None if insufficient data.
@@ -420,7 +672,12 @@ def generate_narrative(
         ecc = orbit_params.get("eccentricity")
         zmax = orbit_params.get("zmax_kpc")
 
-    orbit_desc = _classify_orbit(vphi, ecc, zmax)
+    if binding_status == "unbound":
+        orbit_desc = "unbound orbit (faster than the local escape speed)"
+    elif binding_status == "marginal":
+        orbit_desc = "barely bound orbit"
+    else:
+        orbit_desc = _classify_orbit(vphi, ecc, zmax)
 
     # Build the stellar descriptor, optionally with metallicity
     if stellar and metallicity:

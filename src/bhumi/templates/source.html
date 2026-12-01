@@ -776,20 +776,29 @@
             </div>
           </div>
 
+          <p class="note">In brackets: 68% range (16th–84th percentile) from {{ "{:,}".format(n_kinematics_samples) }} Monte Carlo draws of the Gaia parallax, proper motions (with their correlations) and radial velocity. Uncertainties in the solar position and velocity are not included.</p>
+
           <h3>Velocity Diagrams</h3>
           <div class="two-col-grid">
             <div class="plot-wrapper">
-              <span class="plot-info">i<span class="plot-info-tooltip">Background density: {{ release.label }} sources with parallax S/N &gt; 5, a radial velocity, and proper motions (a sky-uniform sample of the catalog). Dashed circles show constant total velocity offsets (50, 100, 150 km/s) from the LSR.</span></span>
+              <span class="plot-info">i<span class="plot-info-tooltip">Background density: {{ release.label }} sources with parallax S/N &gt; 5, a radial velocity, and proper motions (a sky-uniform sample of the catalog). Dashed circles show constant total velocity offsets (50, 100, 150 km/s) from the LSR. Faint points around the star: Monte Carlo draws from its parallax, proper motion and radial velocity uncertainties.</span></span>
               <div id="toomre-plot" class="plot-container"></div>
             </div>
             <div class="plot-wrapper">
-              <span class="plot-info">i<span class="plot-info-tooltip">Background density: {{ release.label }} sources with parallax S/N &gt; 5, a radial velocity, and proper motions (a sky-uniform sample of the catalog). Spherical radial velocity vs. azimuthal velocity in Galactocentric coordinates.</span></span>
+              <span class="plot-info">i<span class="plot-info-tooltip">Background density: {{ release.label }} sources with parallax S/N &gt; 5, a radial velocity, and proper motions (a sky-uniform sample of the catalog). Spherical radial velocity vs. azimuthal velocity in Galactocentric coordinates. Faint points around the star: Monte Carlo draws from its parallax, proper motion and radial velocity uncertainties.</span></span>
               <div id="sausage-plot" class="plot-container"></div>
             </div>
           </div>
         </div>
       </section>
       {% endif %}
+
+      {% macro orbit_uncertainty_block() %}
+          <div class="orbit-uncertainty">
+            <button type="button" class="ext-link-btn" id="orbit-uncertainty-btn">Estimate uncertainties</button>
+            <p class="note" id="orbit-uncertainty-note" style="display: none"></p>
+          </div>
+      {% endmacro %}
 
       <!-- Orbit Section (only if 6D) -->
       {% if source.has_6d %}
@@ -798,6 +807,8 @@
         <p class="note">Integrated 8 Gyr backward in <a href="https://gala.adrian.pw">Gala's MilkyWayPotential v2</a>.</p>
 
         <div id="orbit-loading" class="loading">Computing orbit...</div>
+
+        <div class="warning-box" id="orbit-binding-warning" style="display: none"></div>
 
         <div id="orbit-plots" class="orbit-grid" style="display: none">
           <div id="orbit-xy" class="plot-container"></div>
@@ -812,6 +823,7 @@
             <div>
               <table class="data-table" id="orbit-params"></table>
               <p class="note" id="orbit-params-note"></p>
+              {{ orbit_uncertainty_block() }}
             </div>
             <div class="plot-wrapper" id="action-diamond-wrapper" style="display: none">
               <span class="plot-info">i<span class="plot-info-tooltip">The action diamond: J<sub>φ</sub>/J<sub>tot</sub> (prograde to the right) vs. (J<sub>z</sub> − J<sub>R</sub>)/J<sub>tot</sub>, with J<sub>tot</sub> = J<sub>R</sub> + |J<sub>φ</sub>| + J<sub>z</sub>. Disk stars sit near the right corner, radial (e.g. Gaia–Enceladus) orbits near the bottom, polar orbits near the top. Background density: {{ release.label }} sources with parallax S/N &gt; 5 and catalog actions (a sky-uniform sample).</span></span>
@@ -820,6 +832,7 @@
           </div>
           {% else %}
           <table class="data-table" id="orbit-params"></table>
+          {{ orbit_uncertainty_block() }}
           {% endif %}
         </div>
       </section>
